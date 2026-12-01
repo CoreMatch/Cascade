@@ -1,0 +1,597 @@
+{
+  "id": "cascade",
+  "name": "Cascade",
+  "version": "1.0.0",
+  "updated": "2026-12-02",
+  "canonicalPath": "brand",
+  "canvas": 1000,
+  "grid": 20,
+  "liveArea": 800,
+  "keyline": "circle",
+  "stroke": 48,
+  "cornerRadius": 24,
+  "symbol": {
+    "height": 688,
+    "width": 368
+  },
+  "wordmark": {
+    "capHeight": 288,
+    "tracking": 0.0,
+    "outlined": true
+  },
+  "ratio": {
+    "symbolToCap": 2.389,
+    "gap": 0.5
+  },
+  "clearSpace": {
+    "unit": "capHeight",
+    "value": 1.0,
+    "minPx": 4
+  },
+  "minSize": {
+    "horizontal": 160,
+    "horizontalSmall": 96,
+    "stacked": 64,
+    "symbol": 24,
+    "favicon": 16
+  },
+  "colors": {
+    "primary": "#0F766E",
+    "ink": "#111827",
+    "paper": "#FFFFFF",
+    "accent": null
+  },
+  "variants": [
+    "primary-color",
+    "mono-black",
+    "reverse-white"
+  ],
+  "files": [
+    {
+      "path": "master/cascade-horizontal-master.svg",
+      "type": "svg",
+      "lockup": "horizontal",
+      "variant": null,
+      "size": null
+    },
+    {
+      "path": "master/cascade-stacked-master.svg",
+      "type": "svg",
+      "lockup": "stacked",
+      "variant": null,
+      "size": null
+    },
+    {
+      "path": "master/cascade-symbol-master.svg",
+      "type": "svg",
+      "lockup": "symbol",
+      "variant": null,
+      "size": null
+    },
+    {
+      "path": "svg/cascade-horizontal-mono-black.svg",
+      "type": "svg",
+      "lockup": "horizontal",
+      "variant": "mono-black",
+      "size": null
+    },
+    {
+      "path": "svg/cascade-horizontal-primary-color.svg",
+      "type": "svg",
+      "lockup": "horizontal",
+      "variant": "primary-color",
+      "size": null
+    },
+    {
+      "path": "svg/cascade-horizontal-reverse-white.svg",
+      "type": "svg",
+      "lockup": "horizontal",
+      "variant": "reverse-white",
+      "size": null
+    },
+    {
+      "path": "svg/cascade-stacked-mono-black.svg",
+      "type": "svg",
+      "lockup": "stacked",
+      "variant": "mono-black",
+      "size": null
+    },
+    {
+      "path": "svg/cascade-stacked-primary-color.svg",
+      "type": "svg",
+      "lockup": "stacked",
+      "variant": "primary-color",
+      "size": null
+    },
+    {
+      "path": "svg/cascade-stacked-reverse-white.svg",
+      "type": "svg",
+      "lockup": "stacked",
+      "variant": "reverse-white",
+      "size": null
+    },
+    {
+      "path": "svg/cascade-symbol-mono-black.svg",
+      "type": "svg",
+      "lockup": "symbol",
+      "variant": "mono-black",
+      "size": null
+    },
+    {
+      "path": "svg/cascade-symbol-primary-color.svg",
+      "type": "svg",
+      "lockup": "symbol",
+      "variant": "primary-color",
+      "size": null
+    },
+    {
+      "path": "svg/cascade-symbol-reverse-white.svg",
+      "type": "svg",
+      "lockup": "symbol",
+      "variant": "reverse-white",
+      "size": null
+    },
+    {
+      "path": "png/cascade-horizontal-mono-black-1280.png",
+      "type": "png",
+      "lockup": "horizontal",
+      "variant": "mono-black",
+      "size": 1280
+    },
+    {
+      "path": "png/cascade-horizontal-mono-black-160.png",
+      "type": "png",
+      "lockup": "horizontal",
+      "variant": "mono-black",
+      "size": 160
+    },
+    {
+      "path": "png/cascade-horizontal-mono-black-320.png",
+      "type": "png",
+      "lockup": "horizontal",
+      "variant": "mono-black",
+      "size": 320
+    },
+    {
+      "path": "png/cascade-horizontal-mono-black-640.png",
+      "type": "png",
+      "lockup": "horizontal",
+      "variant": "mono-black",
+      "size": 640
+    },
+    {
+      "path": "png/cascade-horizontal-mono-black-96.png",
+      "type": "png",
+      "lockup": "horizontal",
+      "variant": "mono-black",
+      "size": 96
+    },
+    {
+      "path": "png/cascade-horizontal-primary-color-1280.png",
+      "type": "png",
+      "lockup": "horizontal",
+      "variant": "primary-color",
+      "size": 1280
+    },
+    {
+      "path": "png/cascade-horizontal-primary-color-160.png",
+      "type": "png",
+      "lockup": "horizontal",
+      "variant": "primary-color",
+      "size": 160
+    },
+    {
+      "path": "png/cascade-horizontal-primary-color-320.png",
+      "type": "png",
+      "lockup": "horizontal",
+      "variant": "primary-color",
+      "size": 320
+    },
+    {
+      "path": "png/cascade-horizontal-primary-color-640.png",
+      "type": "png",
+      "lockup": "horizontal",
+      "variant": "primary-color",
+      "size": 640
+    },
+    {
+      "path": "png/cascade-horizontal-primary-color-96.png",
+      "type": "png",
+      "lockup": "horizontal",
+      "variant": "primary-color",
+      "size": 96
+    },
+    {
+      "path": "png/cascade-horizontal-reverse-white-1280.png",
+      "type": "png",
+      "lockup": "horizontal",
+      "variant": "reverse-white",
+      "size": 1280
+    },
+    {
+      "path": "png/cascade-horizontal-reverse-white-160.png",
+      "type": "png",
+      "lockup": "horizontal",
+      "variant": "reverse-white",
+      "size": 160
+    },
+    {
+      "path": "png/cascade-horizontal-reverse-white-320.png",
+      "type": "png",
+      "lockup": "horizontal",
+      "variant": "reverse-white",
+      "size": 320
+    },
+    {
+      "path": "png/cascade-horizontal-reverse-white-640.png",
+      "type": "png",
+      "lockup": "horizontal",
+      "variant": "reverse-white",
+      "size": 640
+    },
+    {
+      "path": "png/cascade-horizontal-reverse-white-96.png",
+      "type": "png",
+      "lockup": "horizontal",
+      "variant": "reverse-white",
+      "size": 96
+    },
+    {
+      "path": "png/cascade-stacked-mono-black-192.png",
+      "type": "png",
+      "lockup": "stacked",
+      "variant": "mono-black",
+      "size": 192
+    },
+    {
+      "path": "png/cascade-stacked-mono-black-384.png",
+      "type": "png",
+      "lockup": "stacked",
+      "variant": "mono-black",
+      "size": 384
+    },
+    {
+      "path": "png/cascade-stacked-mono-black-64.png",
+      "type": "png",
+      "lockup": "stacked",
+      "variant": "mono-black",
+      "size": 64
+    },
+    {
+      "path": "png/cascade-stacked-mono-black-768.png",
+      "type": "png",
+      "lockup": "stacked",
+      "variant": "mono-black",
+      "size": 768
+    },
+    {
+      "path": "png/cascade-stacked-mono-black-96.png",
+      "type": "png",
+      "lockup": "stacked",
+      "variant": "mono-black",
+      "size": 96
+    },
+    {
+      "path": "png/cascade-stacked-primary-color-192.png",
+      "type": "png",
+      "lockup": "stacked",
+      "variant": "primary-color",
+      "size": 192
+    },
+    {
+      "path": "png/cascade-stacked-primary-color-384.png",
+      "type": "png",
+      "lockup": "stacked",
+      "variant": "primary-color",
+      "size": 384
+    },
+    {
+      "path": "png/cascade-stacked-primary-color-64.png",
+      "type": "png",
+      "lockup": "stacked",
+      "variant": "primary-color",
+      "size": 64
+    },
+    {
+      "path": "png/cascade-stacked-primary-color-768.png",
+      "type": "png",
+      "lockup": "stacked",
+      "variant": "primary-color",
+      "size": 768
+    },
+    {
+      "path": "png/cascade-stacked-primary-color-96.png",
+      "type": "png",
+      "lockup": "stacked",
+      "variant": "primary-color",
+      "size": 96
+    },
+    {
+      "path": "png/cascade-stacked-reverse-white-192.png",
+      "type": "png",
+      "lockup": "stacked",
+      "variant": "reverse-white",
+      "size": 192
+    },
+    {
+      "path": "png/cascade-stacked-reverse-white-384.png",
+      "type": "png",
+      "lockup": "stacked",
+      "variant": "reverse-white",
+      "size": 384
+    },
+    {
+      "path": "png/cascade-stacked-reverse-white-64.png",
+      "type": "png",
+      "lockup": "stacked",
+      "variant": "reverse-white",
+      "size": 64
+    },
+    {
+      "path": "png/cascade-stacked-reverse-white-768.png",
+      "type": "png",
+      "lockup": "stacked",
+      "variant": "reverse-white",
+      "size": 768
+    },
+    {
+      "path": "png/cascade-stacked-reverse-white-96.png",
+      "type": "png",
+      "lockup": "stacked",
+      "variant": "reverse-white",
+      "size": 96
+    },
+    {
+      "path": "png/cascade-symbol-mono-black-1024.png",
+      "type": "png",
+      "lockup": "symbol",
+      "variant": "mono-black",
+      "size": 1024
+    },
+    {
+      "path": "png/cascade-symbol-mono-black-128.png",
+      "type": "png",
+      "lockup": "symbol",
+      "variant": "mono-black",
+      "size": 128
+    },
+    {
+      "path": "png/cascade-symbol-mono-black-16.png",
+      "type": "png",
+      "lockup": "symbol",
+      "variant": "mono-black",
+      "size": 16
+    },
+    {
+      "path": "png/cascade-symbol-mono-black-24.png",
+      "type": "png",
+      "lockup": "symbol",
+      "variant": "mono-black",
+      "size": 24
+    },
+    {
+      "path": "png/cascade-symbol-mono-black-256.png",
+      "type": "png",
+      "lockup": "symbol",
+      "variant": "mono-black",
+      "size": 256
+    },
+    {
+      "path": "png/cascade-symbol-mono-black-32.png",
+      "type": "png",
+      "lockup": "symbol",
+      "variant": "mono-black",
+      "size": 32
+    },
+    {
+      "path": "png/cascade-symbol-mono-black-48.png",
+      "type": "png",
+      "lockup": "symbol",
+      "variant": "mono-black",
+      "size": 48
+    },
+    {
+      "path": "png/cascade-symbol-mono-black-512.png",
+      "type": "png",
+      "lockup": "symbol",
+      "variant": "mono-black",
+      "size": 512
+    },
+    {
+      "path": "png/cascade-symbol-mono-black-64.png",
+      "type": "png",
+      "lockup": "symbol",
+      "variant": "mono-black",
+      "size": 64
+    },
+    {
+      "path": "png/cascade-symbol-primary-color-1024.png",
+      "type": "png",
+      "lockup": "symbol",
+      "variant": "primary-color",
+      "size": 1024
+    },
+    {
+      "path": "png/cascade-symbol-primary-color-128.png",
+      "type": "png",
+      "lockup": "symbol",
+      "variant": "primary-color",
+      "size": 128
+    },
+    {
+      "path": "png/cascade-symbol-primary-color-16.png",
+      "type": "png",
+      "lockup": "symbol",
+      "variant": "primary-color",
+      "size": 16
+    },
+    {
+      "path": "png/cascade-symbol-primary-color-24.png",
+      "type": "png",
+      "lockup": "symbol",
+      "variant": "primary-color",
+      "size": 24
+    },
+    {
+      "path": "png/cascade-symbol-primary-color-256.png",
+      "type": "png",
+      "lockup": "symbol",
+      "variant": "primary-color",
+      "size": 256
+    },
+    {
+      "path": "png/cascade-symbol-primary-color-32.png",
+      "type": "png",
+      "lockup": "symbol",
+      "variant": "primary-color",
+      "size": 32
+    },
+    {
+      "path": "png/cascade-symbol-primary-color-48.png",
+      "type": "png",
+      "lockup": "symbol",
+      "variant": "primary-color",
+      "size": 48
+    },
+    {
+      "path": "png/cascade-symbol-primary-color-512.png",
+      "type": "png",
+      "lockup": "symbol",
+      "variant": "primary-color",
+      "size": 512
+    },
+    {
+      "path": "png/cascade-symbol-primary-color-64.png",
+      "type": "png",
+      "lockup": "symbol",
+      "variant": "primary-color",
+      "size": 64
+    },
+    {
+      "path": "png/cascade-symbol-reverse-white-1024.png",
+      "type": "png",
+      "lockup": "symbol",
+      "variant": "reverse-white",
+      "size": 1024
+    },
+    {
+      "path": "png/cascade-symbol-reverse-white-128.png",
+      "type": "png",
+      "lockup": "symbol",
+      "variant": "reverse-white",
+      "size": 128
+    },
+    {
+      "path": "png/cascade-symbol-reverse-white-16.png",
+      "type": "png",
+      "lockup": "symbol",
+      "variant": "reverse-white",
+      "size": 16
+    },
+    {
+      "path": "png/cascade-symbol-reverse-white-24.png",
+      "type": "png",
+      "lockup": "symbol",
+      "variant": "reverse-white",
+      "size": 24
+    },
+    {
+      "path": "png/cascade-symbol-reverse-white-256.png",
+      "type": "png",
+      "lockup": "symbol",
+      "variant": "reverse-white",
+      "size": 256
+    },
+    {
+      "path": "png/cascade-symbol-reverse-white-32.png",
+      "type": "png",
+      "lockup": "symbol",
+      "variant": "reverse-white",
+      "size": 32
+    },
+    {
+      "path": "png/cascade-symbol-reverse-white-48.png",
+      "type": "png",
+      "lockup": "symbol",
+      "variant": "reverse-white",
+      "size": 48
+    },
+    {
+      "path": "png/cascade-symbol-reverse-white-512.png",
+      "type": "png",
+      "lockup": "symbol",
+      "variant": "reverse-white",
+      "size": 512
+    },
+    {
+      "path": "png/cascade-symbol-reverse-white-64.png",
+      "type": "png",
+      "lockup": "symbol",
+      "variant": "reverse-white",
+      "size": 64
+    },
+    {
+      "path": "favicon/cascade-appicon-180.png",
+      "type": "png",
+      "lockup": "symbol",
+      "variant": null,
+      "size": 180
+    },
+    {
+      "path": "favicon/cascade-maskable-192.png",
+      "type": "png",
+      "lockup": "symbol",
+      "variant": null,
+      "size": 192
+    },
+    {
+      "path": "favicon/cascade-maskable-512.png",
+      "type": "png",
+      "lockup": "symbol",
+      "variant": null,
+      "size": 512
+    },
+    {
+      "path": "favicon/favicon.ico",
+      "type": "ico",
+      "lockup": "symbol",
+      "variant": null,
+      "size": null
+    },
+    {
+      "path": "print/cascade-horizontal-primary-color.pdf",
+      "type": "pdf",
+      "lockup": "horizontal",
+      "variant": "primary-color",
+      "size": null
+    },
+    {
+      "path": "print/cascade-symbol-primary-color.eps",
+      "type": "eps",
+      "lockup": "symbol",
+      "variant": "primary-color",
+      "size": null
+    },
+    {
+      "path": "print/cascade-symbol-primary-color.pdf",
+      "type": "pdf",
+      "lockup": "symbol",
+      "variant": "primary-color",
+      "size": null
+    }
+  ],
+  "deprecated": false,
+  "owners": {
+    "product": "unassigned",
+    "design": "unassigned",
+    "brand": "unassigned",
+    "legal": "unassigned"
+  },
+  "approvals": [
+    {
+      "date": "2026-12-02",
+      "role": "brand",
+      "result": "pending"
+    }
+  ]
+}
