@@ -24,7 +24,7 @@ BRAND = Path(__file__).resolve().parents[1]
 PRODUCT = "cascade"
 NAME = "Cascade"
 
-PRIMARY = "#0F766E"
+PRIMARY = "#1B6FA8"
 INK = "#111827"
 PAPER = "#FFFFFF"
 STROKE = 48
@@ -284,7 +284,7 @@ def pdf_ops(d: str) -> str:
     return " ".join(out)
 
 
-CMYK = {"primary": (0.87, 0.0, 0.07, 0.54), "ink": (0.56, 0.39, 0.0, 0.85)}
+CMYK = {"primary": (0.84, 0.34, 0.0, 0.34), "ink": (0.56, 0.39, 0.0, 0.85)}
 
 
 def _pdf_stream(page_w, page_h, scale, content_lines) -> bytes:
