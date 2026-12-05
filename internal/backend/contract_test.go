@@ -10,8 +10,8 @@ import (
 )
 
 // locateContractOpenAPI finds the Cascade backend OpenAPI document. The
-// authoritative copy lives in the HA-Contract repository; the in-repo copy
-// has been removed. Set HA_CONTRACT_DIR to a HA-Contract checkout when the
+// authoritative copy lives in the MC-Contract repository; the in-repo copy
+// has been removed. Set HA_CONTRACT_DIR to a MC-Contract checkout when the
 // sibling-checkout candidates do not fit the local layout.
 func locateContractOpenAPI(t *testing.T) string {
 	t.Helper()
@@ -28,13 +28,13 @@ func locateContractOpenAPI(t *testing.T) string {
 	}
 	// Relative to this package (internal/backend); ../.. is the repo root.
 	candidates = append(candidates,
-		filepath.Join("..", "..", "HA-Contract", "openapi", "cascade-backend-v1.yaml"), // historical in-repo copy
-		filepath.Join("..", "..", "..", "HA-Contract", newLayoutRel),                    // sibling checkout of HA-Contract
+		filepath.Join("..", "..", "MC-Contract", "openapi", "cascade-backend-v1.yaml"), // historical in-repo copy
+		filepath.Join("..", "..", "..", "MC-Contract", newLayoutRel),                   // sibling checkout of MC-Contract
 	)
 	// Common desktop layout: the HA repositories live side by side under
 	// ~/Desktop/HA (this machine's arrangement).
 	if home, err := os.UserHomeDir(); err == nil {
-		ha := filepath.Join(home, "Desktop", "HA", "HA-Contract")
+		ha := filepath.Join(home, "Desktop", "HA", "MC-Contract")
 		candidates = append(candidates,
 			filepath.Join(ha, newLayoutRel),
 			filepath.Join(ha, legacyRel),
@@ -45,7 +45,7 @@ func locateContractOpenAPI(t *testing.T) string {
 			return candidate
 		}
 	}
-	t.Skipf("HA-Contract OpenAPI not found (set HA_CONTRACT_DIR to a HA-Contract checkout); tried: %s",
+	t.Skipf("MC-Contract OpenAPI not found (set HA_CONTRACT_DIR to a MC-Contract checkout); tried: %s",
 		strings.Join(candidates, ", "))
 	return ""
 }

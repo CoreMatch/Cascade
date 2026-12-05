@@ -55,7 +55,7 @@ conflict and is not routed
 (`internal/backend/directory.go::ErrRoomConflict`; contract: "Snapshots are
 authoritative per backend; a room code claimed by multiple backends is a
 conflict and must not be routed",
-HA-Contract `Cascade-Backend-v1.md`, "Room snapshot" section). The rationale
+MC-Contract `Cascade-Backend-v1.md`, "Room snapshot" section). The rationale
 follows from the ownership split in 0001: because backends own room and game
 state, only a backend's own snapshot can say where a room lives. Keeping the
 proxy stateless means any proxy instance — including a freshly restarted one
@@ -113,10 +113,10 @@ Benefits:
   `internal/config/config.go (field: pending_session_timeout_sec)` —
   defaults `health_interval_sec: 5`, `room_snapshot_interval_sec: 5`,
   `pending_session_timeout_sec: 5`.
-- HA-Contract repository, `docs/dev/Cascade/Cascade-Backend-v1.md`:
+- MC-Contract repository, `docs/dev/Cascade/Cascade-Backend-v1.md`:
   "Game TCP preamble" (routing from the initial Preregister only; streams
   never moved), "Room snapshot" (5-second polling, snapshot authority,
   conflict rule, rebuild after restart), "Health and directory behavior"
   (probe cadence, health thresholds, no automatic reassignment).
-- `README.md:L44 fp=09093e6e` — operator-facing statement of the same precedence.
+- `README.md:L12-L12 fp=700285c5` — operator-facing statement of the same precedence.
 - Commit `51e81b8` — introduction of `internal/backend/directory.go`.

@@ -12,8 +12,8 @@ Outward behavior — the backend contract between this proxy and independently
 developed Rusted Warfare backends — is defined authoritatively in the
 Armorial Contract repository:
 
-- [`docs/dev/Cascade/Cascade-Backend-v1.md`](https://github.com/CoreMatch/HA-Contract/blob/main/docs/dev/Cascade/Cascade-Backend-v1.md)
-- [`docs/api/openapi/cascade-backend-v1.yaml`](https://github.com/CoreMatch/HA-Contract/blob/main/docs/api/openapi/cascade-backend-v1.yaml)
+- [`docs/dev/Cascade/Cascade-Backend-v1.md`](https://github.com/CoreMatch/MC-Contract/blob/main/docs/dev/Cascade/Cascade-Backend-v1.md)
+- [`docs/api/openapi/cascade-backend-v1.yaml`](https://github.com/CoreMatch/MC-Contract/blob/main/docs/api/openapi/cascade-backend-v1.yaml)
 
 ## Order of Authority
 

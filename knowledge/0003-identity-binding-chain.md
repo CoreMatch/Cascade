@@ -47,7 +47,7 @@ The chain, per connection:
    `TestProxyBindsRegisteredIdentityBeforeForwarding`
    (`internal/proxy/session_integration_test.go::TestProxyBindsRegisteredIdentityBeforeForwarding`).
 
-Contract-side obligations (HA-Contract `Cascade-Backend-v1.md`):
+Contract-side obligations (MC-Contract `Cascade-Backend-v1.md`):
 
 - `PENDING` → `BOUND` → `CLOSED`: the backend must not accept registration,
   add the player to a room, or process game commands before entering
@@ -112,11 +112,11 @@ Benefits:
 - `internal/proxy/session_integration_test.go::TestProxyBindsRegisteredIdentityBeforeForwarding`
   — end-to-end test that identity is bound before forwarding, against an
   mTLS fake backend.
-- HA-Contract repository, `docs/dev/Cascade/Cascade-Backend-v1.md`:
+- MC-Contract repository, `docs/dev/Cascade/Cascade-Backend-v1.md`:
   "Session state machine", "Identity JWT", "HTTP API" (idempotency and
   conflict rules), "Errors and retries" (stable codes incl.
   `SESSION_IDENTITY_REPLAYED`, `SESSION_IDENTITY_CONFLICT`).
-- HA-Contract repository, `docs/api/openapi/cascade-backend-v1.yaml`,
+- MC-Contract repository, `docs/api/openapi/cascade-backend-v1.yaml`,
   `/sessions/{sessionID}/identity` — `204` on bind or exact idempotent
   retry.
 - Commits: `51e81b8` (introduction), `df0feb3` (bind failure logging).

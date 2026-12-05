@@ -8,7 +8,7 @@ import (
 )
 
 // Stable lower_snake error codes for the Cascade management API. Every code
-// is registered in HA-Contract docs/api/error-codes.md. The backend-facing
+// is registered in MC-Contract docs/api/error-codes.md. The backend-facing
 // UPPER_SNAKE codes (FORBIDDEN, SESSION_NOT_FOUND, ROOM_CONFLICT, ...) come
 // from the Cascade backend contract and are forwarded verbatim instead of
 // being re-registered here.

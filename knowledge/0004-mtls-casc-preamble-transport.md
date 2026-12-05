@@ -13,7 +13,7 @@ interpreting it, because game protocol behavior is owned by the backend
 (see 0001). Separately, the contract separates **transport** (TLS or
 plaintext is a backend deployment property) from **trust** (how the backend
 authenticates the proxy) and defines three backend-selected trust
-strategies: `open`, `ip`, and `pinned` (HA-Contract `Cascade-Backend-v1.md`,
+strategies: `open`, `ip`, and `pinned` (MC-Contract `Cascade-Backend-v1.md`,
 "Transport and trust" / "Backend trust strategies", v1.2.1).
 
 ## Decision
@@ -103,7 +103,7 @@ Benefits:
 - `internal/proxy/session.go::clientToBackend`,
   `internal/proxy/session.go::backendToClient` — raw passthrough in both
   directions.
-- HA-Contract repository, `docs/dev/Cascade/Cascade-Backend-v1.md`:
+- MC-Contract repository, `docs/dev/Cascade/Cascade-Backend-v1.md`:
   "Transport and trust", "Backend trust strategies" (open/ip/pinned,
   `FORBIDDEN`), "Game TCP preamble" (layout table, rejection behavior).
 - Commits: `51e81b8` (transport introduced).

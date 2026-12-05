@@ -582,7 +582,7 @@ func TestManifestValidation(t *testing.T) {
 }
 
 // TestPluginStatusJSONContract 字段级防线：PluginStatus 的序列化键集合必须
-// 与契约（HA-Contract cascade-proxy.yaml schemas.PluginStatus）锁定的
+// 与契约（MC-Contract cascade-proxy.yaml schemas.PluginStatus）锁定的
 // camelCase 完全一致——多键、少键、改名都在此拦截。
 func TestPluginStatusJSONContract(t *testing.T) {
 	body, err := json.Marshal(PluginStatus{Events: []string{}})

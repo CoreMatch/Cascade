@@ -4,7 +4,7 @@
 
 ## Context
 
-**Transport and trust are separate decisions on the backend** (HA-Contract
+**Transport and trust are separate decisions on the backend** (MC-Contract
 `Cascade-Backend-v1.md`, "Transport and trust" section): a backend may serve
 TLS or plaintext on the game endpoint and the control plane, and trust is
 chosen independently from `open` / `ip` / `pinned` ("Backend trust
@@ -70,7 +70,7 @@ bind failures are recorded by `logBindFailure` at error level without the
 JWT (`internal/proxy/session.go::logBindFailure`). The one-time `jti`
 ledger is the backend's and is independent of transport.
 
-**Contract**: HA-Contract v1.2.1 defines the selection rule, the
+**Contract**: MC-Contract v1.2.1 defines the selection rule, the
 fail-closed default, the override, and the plaintext consequences as proxy
 behavior ("Proxy transport selection" section). The declaration is
 proxy-side configuration, not wire content.
@@ -115,7 +115,7 @@ Benefits:
   `internal/backend/directory.go::Statuses` (resolved transport in
   `/api/backends`). Commits `cfa374b` (implementation), `193de11`
   (config.example.yaml, README).
-- HA-Contract repository: `docs/dev/Cascade/Cascade-Backend-v1.md` v1.2.1
+- MC-Contract repository: `docs/dev/Cascade/Cascade-Backend-v1.md` v1.2.1
   ("Proxy transport selection");
   `docs/api/openapi/cascade-backend-v1.yaml` `info.version: 1.2.1`.
 - Tests (all `-race`): `internal/backend/transport_mode_test.go`

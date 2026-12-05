@@ -106,7 +106,7 @@ Payloads: `internal/plugin/event.go::PlayerInfo`, `internal/plugin/event.go::Rou
   route was contract-registered first and carried as a planned endpoint
   until implementation landed; the contract-side "planned endpoint"
   exemption can be withdrawn now that the route is served.
-- Contract registration: `cascade-plugin-v1` belongs in HA-Contract next to
+- Contract registration: `cascade-plugin-v1` belongs in MC-Contract next to
   `avalon-plugin-v1.yaml` [xref]; until then `docs/plugins/` is the
   authoritative field-level spec.
 

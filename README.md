@@ -18,7 +18,7 @@ Cascade is an edge reverse proxy that speaks the native Rusted Warfare protocol.
 ## Learn more
 
 - [Plugin guide](docs/plugins/README.md) — signed, process-isolated extensions
-- [Armorial Contract](https://github.com/CoreMatch/HA-Contract) — canonical proxy and backend contracts
+- [Armorial Contract](https://github.com/CoreMatch/MC-Contract) — canonical proxy and backend contracts
 - [Avalon](https://github.com/CoreMatch/Avalon) — a compatible Rusted Warfare server runtime
 - [Armorial Wiki](https://wiki.mcnb.dev/) — ecosystem deployment and development guides
 

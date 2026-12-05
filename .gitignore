@@ -19,7 +19,7 @@ go.work.sum
 .workbuddy-ai/
 
 # Local symlink to the HA-Contract checkout (contract tests)
-/HA-Contract
+/MC-Contract
 
 # OS / editor
 .DS_Store

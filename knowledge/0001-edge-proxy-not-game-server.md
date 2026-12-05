@@ -16,7 +16,7 @@ route selection, and byte forwarding; it does not implement or maintain a
 production backend. The ownership split is fixed by the backend contract:
 "The backend owns rooms, lobby state, game state, and all game protocol
 behavior. The proxy owns client ingress, HRPAuth identity, route selection,
-and byte forwarding" (HA-Contract, `Cascade-Backend-v1.md`, "Cascade Backend
+and byte forwarding" (MC-Contract, `Cascade-Backend-v1.md`, "Cascade Backend
 Contract" section, v1.2.1).
 
 Stale proxy bindings are cleaned on their own tick:
@@ -58,10 +58,11 @@ Benefits:
 - Commit `51e81b8` "refactor: migrate to MCAGS-RW edge proxy setup":
   addition of the `internal/proxy/` and `internal/backend/` packages
   (verified via `git show --stat`).
-- `README.md:L3-L5 fp=fbe84983` — positioning: edge reverse proxy; backends own rooms,
-  lobby, and game protocol behavior; this repository does not implement or
-  maintain a production backend.
-- HA-Contract repository, `docs/dev/Cascade/Cascade-Backend-v1.md`,
+- `README.md:L7-L7 fp=c016179d` — positioning: edge reverse proxy, one public
+  entrance for independent backends; `README.md:L11-L11 fp=07f252fb` — backends
+  own their rooms and matches; this repository does not implement or maintain a
+  production backend.
+- MC-Contract repository, `docs/dev/Cascade/Cascade-Backend-v1.md`,
   "Cascade Backend Contract" section — ownership split (v1.2.1).
 - `internal/app/cleanup.go::bindingCleanupLoop` — 24-hour stale-binding
   cleanup tick with its own error handling;

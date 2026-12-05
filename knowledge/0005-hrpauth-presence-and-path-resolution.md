@@ -36,13 +36,13 @@ directory.
   `internal/app/presence.go::nextPresenceBackoff`).
 - `ttl_seconds <= 0` declares a never-expiring record per the HRPAuth
   contract and disables the loop (`internal/app/presence.go::presenceInterval`;
-  HA-Contract `hrpauth-business.yaml`, `PresenceRequest.ttl_seconds`). The
+  MC-Contract `hrpauth-business.yaml`, `PresenceRequest.ttl_seconds`). The
   default TTL is 120 s
   (`internal/config/config.go (field: presence_ttl_sec)`), configurable via
   `presence_ttl_sec` / `RWGIN_PRESENCE_TTL_SEC`.
 - **There is no deregistration.** The HRPAuth contract exposes only
   `POST /services/presence` (register or heartbeat); no deregister endpoint
-  exists (HA-Contract `hrpauth-business.yaml`, `/services/presence`).
+  exists (MC-Contract `hrpauth-business.yaml`, `/services/presence`).
   Consequently nothing is sent on shutdown; the record simply expires after
   its TTL (`internal/app/presence.go::presenceLoop`).
 
@@ -58,15 +58,15 @@ directory.
   - the SQLite `db_path` — an existing database found next to the
     executable wins over creating a fresh one in the cwd
     (`internal/app/app.go::New`).
-  - the migrations directory
-    (`internal/database/migrate.go::RunMigrations`).
-- A missing migrations directory is **fatal**: startup aborts with
-  `ErrMigrationsDirNotFound` listing every candidate path tried
-  (`internal/database/migrate.go::ErrMigrationsDirNotFound`,
-  `internal/database/migrate.go::RunMigrations`). Silently skipping
-  migrations would leave the database without tables. Standalone
-  deployments must therefore ship `internal/database/migrations`
-  (`README.md:L38 fp=147512d9`).
+  - the migrations directory — superseded: the SQL now ships **inside the
+    binary** (`internal/database/migrate.go::migrationsFS`, embedded
+    2026-11-08 per the comment at `internal/database/migrate.go::ErrMigrationsDirNotFound`),
+    so migrations no longer take part in path resolution.
+- A migrations failure is still **fatal**: `ErrMigrationsDirNotFound` aborts
+  startup. Since the sources are embedded, it can now only trigger on an
+  unreadable embedded tree (a build defect); the directory no longer has to be
+  shipped alongside the binary, but silently skipping migrations would still
+  leave the database without tables.
 
 ## Consequences
 
@@ -95,14 +95,14 @@ Benefits:
 Why the default TTL is exactly 120 s: the author no longer recalls the
 original rationale (2026-11-04), and a contract check settles the question.
 The HRPAuth contract prescribes **no default** for `ttl_seconds`: the field
-is optional, and `<= 0` or omission means "never expires" (HA-Contract
-`/home/lnb/Desktop/HA/HA-Contract/docs/api/openapi/hrpauth-business.yaml (field: ttl_seconds)`;
-`/home/lnb/Desktop/HA/hrpauth/HRPAuth/knowledge/0008-microservice-extension-layer.md:L66 fp=4db30293`).
+is optional, and `<= 0` or omission means "never expires" (MC-Contract
+`/home/lnb/Desktop/HA/MC-Contract/docs/api/openapi/hrpauth-business.yaml (field: ttl_seconds)`;
+`/home/lnb/Desktop/HA/hrpauth/Armorial-Core/knowledge/0008-microservice-extension-layer.md:L66 fp=d56ad078`).
 **120 s is therefore this repository's own default; it is not a
 contract-mandated default and not an ecosystem convention.** The only
 numerical data point in the contract repository is
 the registration example in
-`/home/lnb/Desktop/HA/hrpauth/HRPAuth/knowledge/0008-microservice-extension-layer.md:L48 fp=f7eb5415`,
+`/home/lnb/Desktop/HA/hrpauth/Armorial-Core/knowledge/0008-microservice-extension-layer.md:L48 fp=f7eb5415`,
 which happens to use `"ttl_seconds": 120` — an illustrative example, not a
 prescribed value.
 
@@ -126,31 +126,32 @@ prescribed value.
   `internal/config/config.go (field: presence_ttl_sec)` (`PresenceTTLSec`
   default 120).
 - `internal/database/migrate.go::ErrMigrationsDirNotFound`,
-  `internal/database/migrate.go::RunMigrations` (resolution + fatal on
-  missing), `internal/database/migrate.go::RunMigrationsForDB` (per-db-type
-  migrations dirs under `internal/database/migrations/`).
-- HA-Contract repository,
-  `/home/lnb/Desktop/HA/HA-Contract/docs/api/openapi/hrpauth-business.yaml`:
+  `internal/database/migrate.go::RunMigrations` (embed-backed fatal guard),
+  `internal/database/migrate.go::RunMigrationsForDB` (per-db-type
+  subdirectories inside `internal/database/migrationsFS`).
+- MC-Contract repository,
+  `/home/lnb/Desktop/HA/MC-Contract/docs/api/openapi/hrpauth-business.yaml`:
   `/services/presence`
-  (`/home/lnb/Desktop/HA/HA-Contract/docs/api/openapi/hrpauth-business.yaml (field: /services/presence)`;
+  (`/home/lnb/Desktop/HA/MC-Contract/docs/api/openapi/hrpauth-business.yaml (field: /services/presence)`;
   POST only — register or heartbeat; re-verified 2026-11-04 against the
   spec's complete path list: no deregister or DELETE operation for presence
   exists anywhere) and `PresenceRequest.ttl_seconds`
-  (`/home/lnb/Desktop/HA/HA-Contract/docs/api/openapi/hrpauth-business.yaml (field: ttl_seconds)`:
+  (`/home/lnb/Desktop/HA/MC-Contract/docs/api/openapi/hrpauth-business.yaml (field: ttl_seconds)`:
   "Self-declared lifetime in seconds; <=0 or omitted means never expires").
   No default value for `ttl_seconds` is prescribed anywhere in the spec.
-- HRPAuth repository (repatriated from HA-Contract `docs/dev/HRPAuth/` on
+- HRPAuth repository (repatriated from MC-Contract `docs/dev/HRPAuth/` on
   2026-11-07),
-  `/home/lnb/Desktop/HA/hrpauth/HRPAuth/knowledge/0008-microservice-extension-layer.md:L45-L61 fp=935c5421`
+  `/home/lnb/Desktop/HA/hrpauth/Armorial-Core/knowledge/0008-microservice-extension-layer.md:L45-L61 fp=935c5421`
   (registration example using `"ttl_seconds": 120`),
-  `/home/lnb/Desktop/HA/hrpauth/HRPAuth/knowledge/0008-microservice-extension-layer.md:L66 fp=4db30293`
+  `/home/lnb/Desktop/HA/hrpauth/Armorial-Core/knowledge/0008-microservice-extension-layer.md:L66 fp=d56ad078`
   (`ttl_seconds` semantics: optional; `<= 0` or omitted = never expires),
-  `/home/lnb/Desktop/HA/hrpauth/HRPAuth/knowledge/0008-microservice-extension-layer.md:L90 fp=c0b83f76`
+  `/home/lnb/Desktop/HA/hrpauth/Armorial-Core/knowledge/0008-microservice-extension-layer.md:L90 fp=c0b83f76`
   (repeated heartbeats keep `first_seen`, refresh `last_seen`; expired
   records are cleaned lazily on access).
 - Commits: `9dceaf6` "fix(auth): renew HRPAuth presence before its TTL
   expires" (half-TTL cadence, backoff, and the contract check for the TTL
   unit); `3b46aac` "fix(db): resolve runtime paths next to the executable
   and fail loudly when migrations are missing".
-- `README.md:L38 fp=147512d9` — operator-facing path-resolution and migrations-shipping
-  statement.
+- `README.md:L38 @ f7cee08` — the operator-facing path-resolution and
+  migrations-shipping statement as it stood before the `f7cd292` README
+  rewrite; the shipping half is superseded by the embedded migrations above.

@@ -1,6 +1,6 @@
 // Package plugin 实现 Cascade 的进程外插件扩展点，机制与 Avalon 的
 // internal/plugin 同构（Avalon 侧设计记录见其 knowledge/0006 与
-// HA-Contract avalon-plugin-v1；竞品调查结论见
+// MC-Contract avalon-plugin-v1；竞品调查结论见
 // /home/lnb/Desktop/HA/rw/PLUGIN-SYSTEM-SURVEY-20261107.md：扩展面只在
 // 治理面、插件是独立进程、版本闸门、内容寻址分发）。
 //

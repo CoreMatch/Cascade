@@ -602,7 +602,7 @@ func (h *Hub) enqueueEvent(eventName, eventID, body string) {
 // --- 运维可见性 ---
 
 // PluginStatus 是单个插件的只读状态快照。JSON 字段名由契约锁定
-// （HA-Contract cascade-proxy.yaml schemas.PluginStatus，camelCase），
+// （MC-Contract cascade-proxy.yaml schemas.PluginStatus，camelCase），
 // 序列化键集合的对齐测试见 hub_test.go::TestPluginStatusJSONContract。
 type PluginStatus struct {
 	Name            string   `json:"name"`

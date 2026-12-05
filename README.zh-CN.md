@@ -18,7 +18,7 @@ Cascade 是使用 Rusted Warfare 原生协议的边缘反向代理。它为运�
 ## 进一步了解
 
 - [插件指南](docs/plugins/README.md) — 签名、进程隔离的扩展机制
-- [Armorial 契约](https://github.com/CoreMatch/HA-Contract) — 权威代理与后端契约
+- [Armorial 契约](https://github.com/CoreMatch/MC-Contract) — 权威代理与后端契约
 - [Avalon](https://github.com/CoreMatch/Avalon) — 兼容的铁锈战争服务端运行时
 - [Armorial Wiki](https://wiki.mcnb.dev/) — 生态部署与开发指南
 
