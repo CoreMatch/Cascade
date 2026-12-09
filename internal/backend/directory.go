@@ -294,6 +294,9 @@ func (d *Directory) JumpRooms(currentBackendID string) []JumpRoom {
 		if room.Code == "" || room.InGame || room.MaxPlayers <= room.Players {
 			continue
 		}
+		if room.ChatDiscoverable != nil && !*room.ChatDiscoverable {
+			continue
+		}
 		room.Members = nil
 		rooms = append(rooms, JumpRoom{Room: room, Port: state.Config.JumpPort})
 	}

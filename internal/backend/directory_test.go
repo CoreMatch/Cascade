@@ -93,6 +93,7 @@ func TestJumpRoomsRequireFreshAvailableExactRoutes(t *testing.T) {
 		}
 	}
 	open := func(code string) Room { return Room{Code: code, MaxPlayers: 8} }
+	hidden := false
 	backends := map[string]*BackendState{
 		"current": state("current", 5201, open("CURRENT")),
 		"ready":   state("ready", 5202, open("READY")),
@@ -103,6 +104,7 @@ func TestJumpRoomsRequireFreshAvailableExactRoutes(t *testing.T) {
 		"dup-2":   state("dup-2", 5207, open("DUP")),
 		"down":    state("down", 5208, open("DOWN")),
 		"no-jump": state("no-jump", 0, open("NOJUMP")),
+		"hidden":  state("hidden", 5210, Room{Code: "HIDDEN", MaxPlayers: 8, ChatDiscoverable: &hidden}),
 		"running": state("running", 5209, Room{Code: "RUNNING", MaxPlayers: 8, InGame: true}),
 	}
 	backends["stale"].Snapshot.GeneratedAt = now.Add(-time.Minute)

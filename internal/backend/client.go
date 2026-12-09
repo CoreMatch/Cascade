@@ -21,17 +21,19 @@ import (
 )
 
 type Room struct {
-	Code       string       `json:"code"`
-	Title      string       `json:"title"`
-	MapName    string       `json:"mapName"`
-	MaxPlayers int          `json:"maxPlayers"`
-	Players    int          `json:"players"`
-	InGame     bool         `json:"inGame"`
-	OwnerID    string       `json:"ownerId"`
-	OwnerName  string       `json:"ownerName"`
-	AdminCount int          `json:"adminCount"`
-	CreatedAt  time.Time    `json:"createdAt"`
-	Members    []RoomPlayer `json:"members,omitempty"`
+	Code               string       `json:"code"`
+	Title              string       `json:"title"`
+	MapName            string       `json:"mapName"`
+	MaxPlayers         int          `json:"maxPlayers"`
+	Players            int          `json:"players"`
+	InGame             bool         `json:"inGame"`
+	ChatDiscoverable   *bool        `json:"chatDiscoverable,omitempty"`
+	ExternalRoomAccess string       `json:"externalRoomAccess,omitempty"`
+	OwnerID            string       `json:"ownerId"`
+	OwnerName          string       `json:"ownerName"`
+	AdminCount         int          `json:"adminCount"`
+	CreatedAt          time.Time    `json:"createdAt"`
+	Members            []RoomPlayer `json:"members,omitempty"`
 }
 
 type RoomPlayer struct {
