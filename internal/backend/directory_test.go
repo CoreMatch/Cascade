@@ -118,11 +118,11 @@ func TestJumpRoomsRequireFreshAvailableExactRoutes(t *testing.T) {
 
 func TestPublishedRoomRequiresFreshUniqueExactBackend(t *testing.T) {
 	now := time.Now()
-	room := Room{Code: "ARENA", ExternalRoomAccess: "code-only"}
+	room := Room{Code: "ARENA", ExternalRoomAccess: "code-only", CreatedAt: now}
 	state := func(id string, rooms ...Room) *BackendState {
 		return &BackendState{
 			Client: &Client{ID: id}, Healthy: true, LastSnapshot: now,
-			Snapshot: Snapshot{BackendID: id, GeneratedAt: now, Rooms: rooms, ExactRoomBinding: true},
+			Snapshot: Snapshot{BackendID: id, GeneratedAt: now, Rooms: rooms, ExactRoomBinding: true, ExactRoomInstanceBinding: true},
 		}
 	}
 	arena := state("backend-a", room)

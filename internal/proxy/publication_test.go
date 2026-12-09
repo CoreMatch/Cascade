@@ -55,7 +55,7 @@ func TestPublicationRoutesExactRoomAndWithdrawsStaleEntries(t *testing.T) {
 	var current atomic.Pointer[backend.Room]
 	current.Store(&backend.Room{
 		Code: room, Title: "Arena", MaxPlayers: 8, Players: 2,
-		ExternalRoomAccess: "code-only", DirectJoinCode: "UNTRUSTED",
+		ExternalRoomAccess: "code-only", DirectJoinCode: "UNTRUSTED", CreatedAt: time.Now(),
 	})
 	backendControl := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -63,7 +63,7 @@ func TestPublicationRoutesExactRoomAndWithdrawsStaleEntries(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(backend.Health{BackendID: "target", Status: "ready"})
 		case "/v1/rooms":
 			_ = json.NewEncoder(w).Encode(backend.Snapshot{
-				BackendID: "target", GeneratedAt: time.Now(), ExactRoomBinding: true, RoomSelection: "preregister-query",
+				BackendID: "target", GeneratedAt: time.Now(), ExactRoomBinding: true, ExactRoomInstanceBinding: true, RoomSelection: "preregister-query",
 				Rooms: []backend.Room{*current.Load(), {Code: "OTHER", Title: "Other room"}},
 			})
 		default:
@@ -75,6 +75,7 @@ func TestPublicationRoutesExactRoomAndWithdrawsStaleEntries(t *testing.T) {
 	var requestsMu sync.Mutex
 	var request publicationRequest
 	var withdrawn int
+	var registeredInstance time.Time
 	var adapterReady atomic.Bool
 	adapter := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer test-publication-token" ||
@@ -100,11 +101,16 @@ func TestPublicationRoutesExactRoomAndWithdrawsStaleEntries(t *testing.T) {
 				w.WriteHeader(http.StatusServiceUnavailable)
 				return
 			}
+			if !registeredInstance.IsZero() && !request.RoomCreatedAt.Equal(registeredInstance) {
+				w.WriteHeader(http.StatusConflict)
+				return
+			}
+			registeredInstance = request.RoomCreatedAt
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"success": true,
 				"data": publicationLease{
 					DirectJoinCode: "RWCSDE", Listed: request.LobbyTarget != "" && request.Joinable,
-					ExpiresAt: time.Now().Add(25 * time.Second),
+					ExpiresAt: time.Now().Add(25 * time.Second), RoomCreatedAt: request.RoomCreatedAt,
 				},
 			})
 		default:
@@ -246,6 +252,17 @@ func TestPublicationRoutesExactRoomAndWithdrawsStaleEntries(t *testing.T) {
 	join(true, false)
 	publisher.reconcile(ctx, entry)
 	join(false, true)
+	prior := *current.Load()
+	recreated := prior
+	recreated.CreatedAt = time.Now()
+	current.Store(&recreated)
+	waitUntil(t, 3*time.Second, func() bool { return getListing().CreatedAt.Equal(recreated.CreatedAt) })
+	join(false, false)
+	publisher.reconcile(ctx, entry)
+	if got := getListing(); got.DirectJoinCode != "" {
+		t.Fatalf("replacement room inherited the old code: %+v", got)
+	}
+
 	setRoom("disabled", 2)
 	join(false, false)
 	publisher.reconcile(ctx, entry)

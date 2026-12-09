@@ -48,11 +48,12 @@ type RoomPlayer struct {
 }
 
 type Snapshot struct {
-	BackendID        string    `json:"backendId"`
-	GeneratedAt      time.Time `json:"generatedAt"`
-	Rooms            []Room    `json:"rooms"`
-	ExactRoomBinding bool      `json:"exactRoomBinding,omitempty"`
-	RoomSelection    string    `json:"roomSelection,omitempty"`
+	BackendID                string    `json:"backendId"`
+	GeneratedAt              time.Time `json:"generatedAt"`
+	Rooms                    []Room    `json:"rooms"`
+	ExactRoomBinding         bool      `json:"exactRoomBinding,omitempty"`
+	ExactRoomInstanceBinding bool      `json:"exactRoomInstanceBinding,omitempty"`
+	RoomSelection            string    `json:"roomSelection,omitempty"`
 }
 
 // PlayerCatalogDigest is verified against MC-Contract's player command catalog in CI.
@@ -232,14 +233,17 @@ func (c *Client) Rooms(ctx context.Context) (Snapshot, error) {
 }
 
 func (c *Client) BindIdentity(ctx context.Context, sessionID, token string) error {
-	return c.BindRoomIdentity(ctx, sessionID, token, "", "")
+	return c.BindRoomIdentity(ctx, sessionID, token, "", "", time.Time{})
 }
 
-func (c *Client) BindRoomIdentity(ctx context.Context, sessionID, token, expectedRoom, externalJoinType string) error {
+func (c *Client) BindRoomIdentity(ctx context.Context, sessionID, token, expectedRoom, externalJoinType string, createdAt time.Time) error {
 	body := map[string]string{"token": token}
 	if expectedRoom != "" {
 		body["expectedRoomCode"] = expectedRoom
 		body["externalJoinType"] = externalJoinType
+		if !createdAt.IsZero() {
+			body["expectedRoomCreatedAt"] = createdAt.UTC().Format(time.RFC3339Nano)
+		}
 	}
 	if c.commandCatalog != "" {
 		body["playerCommandCatalog"] = c.commandCatalog

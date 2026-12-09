@@ -337,7 +337,8 @@ func (d *Directory) PublishedRoom(backendID, code string) (PublicationRoute, boo
 				continue
 			}
 			claims++
-			if id != backendID || !state.Healthy || !state.Snapshot.ExactRoomBinding {
+			if id != backendID || !state.Healthy || !state.Snapshot.ExactRoomBinding ||
+				!state.Snapshot.ExactRoomInstanceBinding || room.CreatedAt.IsZero() {
 				continue
 			}
 			rewriteQuery := len(state.Snapshot.Rooms) > 1

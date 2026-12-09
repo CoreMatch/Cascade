@@ -270,13 +270,14 @@ func (s *Server) handleRoutedConnection(ctx context.Context, clientConn net.Conn
 	// connection routes by the Preregister room code as before.
 	var upstream *backend.Client
 	var expectedRoom string
+	var expectedRoomCreatedAt time.Time
 	if ingress != nil {
 		route, _, ok := s.publication.active(ingress.room, ingress.lobby)
 		if !ok {
 			s.sendKick(clientConn, "This room entry is unavailable")
 			return
 		}
-		upstream, expectedRoom = route.Backend, route.Code
+		upstream, expectedRoom, expectedRoomCreatedAt = route.Backend, route.Code, route.CreatedAt
 		if route.RewriteQuery {
 			first, err = protocol.WithPreregisterQuery(first, expectedRoom)
 			if err != nil {
@@ -325,7 +326,7 @@ func (s *Server) handleRoutedConnection(ctx context.Context, clientConn net.Conn
 	}
 	sess := &session{
 		server: s, client: clientConn, backend: backendConn,
-		backendClient: upstream, sessionID: sessionID, expectedRoom: expectedRoom, publicationIngress: ingress,
+		backendClient: upstream, sessionID: sessionID, expectedRoom: expectedRoom, expectedRoomCreatedAt: expectedRoomCreatedAt, publicationIngress: ingress,
 		writeMu: &sync.Mutex{},
 	}
 	sess.run(ctx)

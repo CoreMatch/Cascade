@@ -39,19 +39,21 @@ type publicationLease struct {
 	DirectJoinCode string    `json:"directJoinCode"`
 	Listed         bool      `json:"listed"`
 	ExpiresAt      time.Time `json:"expiresAt"`
+	RoomCreatedAt  time.Time `json:"roomCreatedAt"`
 }
 
 type publicationRequest struct {
-	BackendID    string `json:"backendId"`
-	RoomCode     string `json:"roomCode"`
-	CodeTarget   string `json:"codeTarget"`
-	LobbyTarget  string `json:"lobbyTarget,omitempty"`
-	Title        string `json:"title"`
-	Players      int    `json:"players"`
-	Capacity     int    `json:"capacity"`
-	InGame       bool   `json:"inGame"`
-	Joinable     bool   `json:"joinable"`
-	LeaseSeconds int    `json:"leaseSeconds"`
+	BackendID     string    `json:"backendId"`
+	RoomCode      string    `json:"roomCode"`
+	CodeTarget    string    `json:"codeTarget"`
+	LobbyTarget   string    `json:"lobbyTarget,omitempty"`
+	Title         string    `json:"title"`
+	Players       int       `json:"players"`
+	Capacity      int       `json:"capacity"`
+	InGame        bool      `json:"inGame"`
+	Joinable      bool      `json:"joinable"`
+	LeaseSeconds  int       `json:"leaseSeconds"`
+	RoomCreatedAt time.Time `json:"roomCreatedAt"`
 }
 
 type publication struct {
@@ -182,7 +184,7 @@ func (p *publication) reconcile(ctx context.Context, room publicationRoom) {
 	}
 	request := publicationRequest{
 		BackendID: room.BackendID, RoomCode: route.Code, CodeTarget: room.codeTarget,
-		Title: route.Title, Players: route.Players, Capacity: route.MaxPlayers, InGame: route.InGame,
+		Title: route.Title, Players: route.Players, Capacity: route.MaxPlayers, InGame: route.InGame, RoomCreatedAt: route.CreatedAt,
 		Joinable: !route.InGame && route.Players < route.MaxPlayers, LeaseSeconds: int(publicationLifetime.Seconds()),
 	}
 	if route.ExternalRoomAccess == "code-and-lobby" {
@@ -203,7 +205,7 @@ func (p *publication) reconcile(ctx context.Context, room publicationRoom) {
 	}
 	lease := reply.Data
 	if !reply.Success || strings.TrimSpace(lease.DirectJoinCode) == "" || !lease.ExpiresAt.After(time.Now()) ||
-		(request.LobbyTarget == "" && lease.Listed) {
+		!lease.RoomCreatedAt.Equal(route.CreatedAt) || (request.LobbyTarget == "" && lease.Listed) {
 		p.clearLease(room)
 		p.logger.Printf("publication for room %s: invalid lease", room.Code)
 		return
@@ -325,7 +327,8 @@ func (p *publication) active(room publicationRoom, lobby bool) (backend.Publicat
 	lease, exists := p.leases[room.id]
 	listening := p.listening[room.id]
 	p.mu.RUnlock()
-	if !listening || !exists || !lease.ExpiresAt.After(time.Now()) || (lobby && !lease.Listed) {
+	if !listening || !exists || !lease.ExpiresAt.After(time.Now()) ||
+		!lease.RoomCreatedAt.Equal(route.CreatedAt) || (lobby && !lease.Listed) {
 		return backend.PublicationRoute{}, publicationLease{}, false
 	}
 	lease.Listed = lease.Listed && route.ExternalRoomAccess == "code-and-lobby"
