@@ -66,7 +66,7 @@ type publication struct {
 
 	mu        sync.RWMutex
 	leases    map[string]publicationLease
-	listening map[string]bool
+	listening map[publicationIngress]bool
 }
 
 type publicationIngress struct {
@@ -104,7 +104,7 @@ func newPublication(cfg config.Config, directory *backend.Directory, logger *log
 	p := &publication{
 		baseURL: strings.TrimRight(settings.BaseURL, "/"), token: settings.Token,
 		directory: directory, logger: logger, rooms: make(map[string]publicationRoom),
-		leases: make(map[string]publicationLease), listening: make(map[string]bool),
+		leases: make(map[string]publicationLease), listening: make(map[publicationIngress]bool),
 		http: &http.Client{
 			Timeout:       3 * time.Second,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -178,7 +178,7 @@ func (p *publication) forEachRoom(visit func(publicationRoom)) {
 
 func (p *publication) reconcile(ctx context.Context, room publicationRoom) {
 	route, ok := p.directory.PublishedRoom(room.BackendID, room.Code)
-	if !ok || !p.isListening(room) || route.MaxPlayers < 1 || route.Players < 0 {
+	if !ok || !p.isListening(room, false) || route.MaxPlayers < 1 || route.Players < 0 {
 		p.withdraw(ctx, room)
 		return
 	}
@@ -187,7 +187,7 @@ func (p *publication) reconcile(ctx context.Context, room publicationRoom) {
 		Title: route.Title, Players: route.Players, Capacity: route.MaxPlayers, InGame: route.InGame, RoomCreatedAt: route.CreatedAt,
 		Joinable: !route.InGame && route.Players < route.MaxPlayers, LeaseSeconds: int(publicationLifetime.Seconds()),
 	}
-	if route.ExternalRoomAccess == "code-and-lobby" {
+	if route.ExternalRoomAccess == "code-and-lobby" && p.isListening(room, true) {
 		request.LobbyTarget = room.lobbyTarget
 	}
 	var reply struct {
@@ -273,64 +273,66 @@ func (s *Server) listenForPublications(ctx context.Context) {
 			s.logger.Printf("publication for room %s: Direct Join listener failed: %v", room.Code, err)
 			continue
 		}
-		type publicListener struct {
-			net.Listener
-			isLobby bool
-		}
-		listeners := []publicListener{{code, false}}
+		s.servePublication(ctx, publicationIngress{room: room}, code)
 		if room.LobbyPort != 0 {
 			lobby, err := net.Listen("tcp", fmt.Sprintf(":%d", room.LobbyPort))
 			if err != nil {
-				_ = code.Close()
 				s.logger.Printf("publication for room %s: lobby listener failed: %v", room.Code, err)
 				continue
 			}
-			listeners = append(listeners, publicListener{lobby, true})
-		}
-		s.publication.mu.Lock()
-		s.publication.listening[room.id] = true
-		s.publication.mu.Unlock()
-		for _, listener := range listeners {
-			go func() {
-				<-ctx.Done()
-				_ = listener.Close()
-			}()
-			go func() {
-				ingress := &publicationIngress{room: room, lobby: listener.isLobby}
-				err := s.acceptGame(ctx, listener, func(conn net.Conn) {
-					s.handleRoutedConnection(ctx, conn, "", ingress)
-				})
-				s.publication.mu.Lock()
-				delete(s.publication.listening, room.id)
-				delete(s.publication.leases, room.id)
-				s.publication.mu.Unlock()
-				if err != nil {
-					s.logger.Printf("publication for room %s: %s listener stopped: %v", room.Code, ingress.kind(), err)
-				}
-			}()
+			s.servePublication(ctx, publicationIngress{room: room, lobby: true}, lobby)
 		}
 	}
 }
 
-func (p *publication) isListening(room publicationRoom) bool {
+func (s *Server) servePublication(ctx context.Context, ingress publicationIngress, listener net.Listener) {
+	p := s.publication
+	p.mu.Lock()
+	p.listening[ingress] = true
+	p.mu.Unlock()
+	go func() {
+		<-ctx.Done()
+		_ = listener.Close()
+	}()
+	go func() {
+		err := s.acceptGame(ctx, listener, func(conn net.Conn) {
+			s.handleRoutedConnection(ctx, conn, "", &ingress)
+		})
+		p.mu.Lock()
+		delete(p.listening, ingress)
+		if !ingress.lobby {
+			delete(p.leases, ingress.room.id)
+		}
+		p.mu.Unlock()
+		if err != nil {
+			s.logger.Printf("publication for room %s: %s listener stopped: %v", ingress.room.Code, ingress.kind(), err)
+		}
+	}()
+}
+
+func (p *publication) isListening(room publicationRoom, lobby bool) bool {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
-	return p.listening[room.id]
+	return p.listening[publicationIngress{room: room, lobby: lobby}]
 }
 
 func (p *publication) active(room publicationRoom, lobby bool) (backend.PublicationRoute, publicationLease, bool) {
 	route, ok := p.directory.PublishedRoom(room.BackendID, room.Code)
-	if !ok || route.MaxPlayers < 1 || route.Players < 0 || (lobby && route.ExternalRoomAccess != "code-and-lobby") {
+	if !ok || route.MaxPlayers < 1 || route.Players < 0 {
 		return backend.PublicationRoute{}, publicationLease{}, false
 	}
 	p.mu.RLock()
 	lease, exists := p.leases[room.id]
-	listening := p.listening[room.id]
+	codeListening := p.listening[publicationIngress{room: room}]
+	lobbyListening := p.listening[publicationIngress{room: room, lobby: true}]
 	p.mu.RUnlock()
-	if !listening || !exists || !lease.ExpiresAt.After(time.Now()) ||
-		!lease.RoomCreatedAt.Equal(route.CreatedAt) || (lobby && !lease.Listed) {
+	if !codeListening || !exists || !lease.ExpiresAt.After(time.Now()) ||
+		!lease.RoomCreatedAt.Equal(route.CreatedAt) {
 		return backend.PublicationRoute{}, publicationLease{}, false
 	}
-	lease.Listed = lease.Listed && route.ExternalRoomAccess == "code-and-lobby"
+	lease.Listed = lease.Listed && lobbyListening && route.ExternalRoomAccess == "code-and-lobby"
+	if lobby && !lease.Listed {
+		return backend.PublicationRoute{}, publicationLease{}, false
+	}
 	return route, lease, true
 }

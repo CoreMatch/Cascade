@@ -21,6 +21,15 @@ import (
 )
 
 func TestPublicationRoutesExactRoomAndWithdrawsStaleEntries(t *testing.T) {
+	testPublication(t, false)
+}
+
+func TestPublicationKeepsDirectJoinWhenLobbyListenerCannotStart(t *testing.T) {
+	testPublication(t, true)
+}
+
+func testPublication(t *testing.T, occupyLobbyPort bool) {
+	t.Helper()
 	const room = "ARENA"
 	gameListener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -131,7 +140,11 @@ func TestPublicationRoutesExactRoomAndWithdrawsStaleEntries(t *testing.T) {
 	codePort := codeSocket.Addr().(*net.TCPAddr).Port
 	lobbyPort := lobbySocket.Addr().(*net.TCPAddr).Port
 	_ = codeSocket.Close()
-	_ = lobbySocket.Close()
+	if occupyLobbyPort {
+		defer lobbySocket.Close()
+	} else {
+		_ = lobbySocket.Close()
+	}
 
 	cfg := config.Config{
 		PublicGameHost: "cascade.example", DefaultBackendID: "target",
@@ -191,13 +204,17 @@ func TestPublicationRoutesExactRoomAndWithdrawsStaleEntries(t *testing.T) {
 	}
 	setRoom("code-and-lobby", 2)
 	publisher.reconcile(ctx, entry)
-	if got := getListing(); got.MultiplayerListed == nil || !*got.MultiplayerListed {
-		t.Fatalf("expected active lobby publication: %+v", got)
+	if got := getListing(); got.DirectJoinCode != "RWCSDE" || got.MultiplayerListed == nil || *got.MultiplayerListed == occupyLobbyPort {
+		t.Fatalf("incorrect active publication: %+v", got)
 	}
 	requestsMu.Lock()
 	lastRequest := request
 	requestsMu.Unlock()
-	if lastRequest.CodeTarget != net.JoinHostPort("cascade.example", strconv.Itoa(codePort)) || lastRequest.LobbyTarget != net.JoinHostPort("cascade.example", strconv.Itoa(lobbyPort)) || lastRequest.RoomCode != room {
+	lobbyTarget := net.JoinHostPort("cascade.example", strconv.Itoa(lobbyPort))
+	if occupyLobbyPort {
+		lobbyTarget = ""
+	}
+	if lastRequest.CodeTarget != net.JoinHostPort("cascade.example", strconv.Itoa(codePort)) || lastRequest.LobbyTarget != lobbyTarget || lastRequest.RoomCode != room {
 		t.Fatalf("incorrect publication targets: %+v", lastRequest)
 	}
 
@@ -239,6 +256,27 @@ func TestPublicationRoutesExactRoomAndWithdrawsStaleEntries(t *testing.T) {
 			t.Fatal("published entry never reached the backend")
 		}
 	}
+	join(false, true)
+	if occupyLobbyPort {
+		return
+	}
+	join(true, true)
+
+	adapterReady.Store(false)
+	publisher.reconcile(ctx, entry)
+	join(false, true)
+	publisher.mu.Lock()
+	expired := publisher.leases[entry.id]
+	expired.ExpiresAt = time.Now().Add(-time.Second)
+	publisher.leases[entry.id] = expired
+	publisher.mu.Unlock()
+	if got := getListing(); got.DirectJoinCode != "" || got.MultiplayerListed != nil || got.ExternalRoomAccess != "code-and-lobby" {
+		t.Fatalf("expired lease was exposed or removed the room from the directory: %+v", got)
+	}
+	join(false, false)
+	join(true, false)
+	adapterReady.Store(true)
+	publisher.reconcile(ctx, entry)
 	join(false, true)
 	join(true, true)
 
