@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -20,10 +21,12 @@ import (
 	"testing"
 	"time"
 
+	"cascade/internal/auth"
 	"cascade/internal/backend"
 	"cascade/internal/config"
 	"cascade/internal/database"
 	"cascade/internal/protocol"
+	"cascade/internal/redis"
 )
 
 func TestSessionForwardsOpaqueFramesBothDirections(t *testing.T) {
@@ -135,7 +138,10 @@ type fakeAuthCache struct {
 
 func (f *fakeAuthCache) IsAuthenticated(string) (string, bool) { return f.uuid, f.ok }
 
-func (f *fakeAuthCache) SetAuthenticated(string, string, time.Duration) error { return nil }
+func (f *fakeAuthCache) SetAuthenticated(_ string, uuid string, _ time.Duration) error {
+	f.uuid, f.ok = uuid, true
+	return nil
+}
 
 // fakeStore satisfies database.Store for restoreAuth tests; only the
 // binding lookup is exercised.
@@ -260,6 +266,109 @@ func TestChatSignInGate(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestChatSignInRenewsExistingBinding(t *testing.T) {
+	logger := log.New(os.Stderr, "", 0)
+	db, err := database.NewGORMStore(database.DBConfig{Type: "sqlite", DSN: filepath.Join(t.TempDir(), "bindings.db")}, logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	const gameID = "player"
+	if err := db.CreateProxyBinding(gameID, "Test Player"); err != nil {
+		t.Fatal(err)
+	}
+	core := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/oauth/token":
+			fmt.Fprint(w, `{"access_token":"test","expires_in":3600}`)
+		case "/internal/verify-credentials":
+			var args map[string]string
+			if err := json.NewDecoder(r.Body).Decode(&args); err != nil || args["password"] != "test-secret" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			uuid := map[string]string{"login-owner": "owner-uuid", "login-other": "other-uuid"}[args["identifier"]]
+			json.NewEncoder(w).Encode(map[string]string{"UUID": uuid, "Username": args["identifier"]})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(core.Close)
+	cache := &fakeAuthCache{}
+	server := &Server{db: db, auth: auth.New(core.URL, "test", "test", "Cascade"), rdb: cache}
+	expire := func() { cache.ok = false }
+	if addr := os.Getenv("CASCADE_TEST_REDIS_ADDR"); addr != "" {
+		realCache, err := redis.New(addr, "", 0, fmt.Sprintf("cascade-login-test:%d:", time.Now().UnixNano()), logger)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { realCache.Close() })
+		server.rdb = realCache
+		expire = func() {
+			if err := realCache.SetAuthenticated(gameID, "owner-uuid", time.Millisecond); err != nil {
+				t.Fatal(err)
+			}
+			waitUntil(t, time.Second, func() bool {
+				_, active := realCache.IsAuthenticated(gameID)
+				return !active
+			})
+		}
+	}
+	const registration = "https://account.example.net/register"
+	server.cfg.RequireChatSignIn = true
+	server.cfg.ChatRegistrationURL = registration
+	peer, proxy := net.Pipe()
+	t.Cleanup(func() { peer.Close(); proxy.Close() })
+	sess := &session{client: proxy, server: server, writeMu: new(sync.Mutex), playerID: gameID}
+
+	chat := func(message string, replies ...string) {
+		t.Helper()
+		if err := peer.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		writer := protocol.NewWriter()
+		if err := writer.String(message); err != nil {
+			t.Fatal(err)
+		}
+		handled := make(chan bool, 1)
+		go func() { handled <- sess.handleAuthChat(context.Background(), writer.Bytes()) }()
+		for _, want := range replies {
+			packet, err := protocol.ReadPacket(peer)
+			if err != nil {
+				t.Fatal(err)
+			}
+			reply := string(packet.Body)
+			if !strings.Contains(reply, want) || strings.Contains(reply, "login-") || strings.Contains(reply, "secret") {
+				t.Fatalf("unexpected private reply: %q", reply)
+			}
+		}
+		select {
+		case got := <-handled:
+			if got != (len(replies) > 0) {
+				t.Fatalf("handled = %v, expected %d private replies", got, len(replies))
+			}
+		case <-time.After(time.Second):
+			t.Fatal("chat handler did not finish")
+		}
+	}
+	chat("hello", registration)
+	chat("/login login-owner wrong-secret", "incorrect username or password", registration)
+	chat("/login login-empty test-secret", "service unavailable", registration)
+	chat("/cascade:login login-owner test-secret", "Authentication successful.")
+	chat("/avalon:start")
+	expire()
+	chat("/help", registration)
+	chat("/login login-other test-secret", "service unavailable", registration)
+	chat("/rooms", registration)
+	chat("/login login-owner test-secret", "Authentication successful.")
+	chat(".start")
+	binding, err := db.GetBindingByGameUUID(gameID)
+	if err != nil || binding == nil || binding.CBH != 1 || binding.HAUserUUID != "owner-uuid" {
+		t.Fatalf("binding after repeat login = %+v, err = %v", binding, err)
+	}
+	expire()
 }
 
 // TestPlayerCommandCatalog is run against the shared MC-Contract catalog in CI.

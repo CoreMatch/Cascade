@@ -20,7 +20,7 @@ var enMessages = map[string]string{
 	"msg.already_authenticated": "You are already authenticated.",
 	"msg.auth_failed_service":   "Authentication failed: service unavailable.",
 	"msg.auth_failed_creds":     "Authentication failed: incorrect username or password.",
-	"msg.auth_success":          "Authentication successful! Welcome, %s",
+	"msg.auth_success":          "Authentication successful.",
 	"msg.login_usage":           "Usage: /login <email/username> <password>",
 
 	// --- Armorial account claim ---

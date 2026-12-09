@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"cascade/internal/backend"
+	"cascade/internal/database"
 	"cascade/internal/i18n"
 	"cascade/internal/plugin"
 	"cascade/internal/protocol"
@@ -436,18 +437,30 @@ func (s *session) commandLogin(ctx context.Context, args []string) {
 		s.reply(i18n.T(s.locale, "msg.auth_failed_creds"))
 		return
 	}
+	if strings.TrimSpace(user.UUID) == "" {
+		s.reply(i18n.T(s.locale, "msg.auth_failed_service"))
+		return
+	}
 	if s.server.db == nil {
 		s.reply(i18n.T(s.locale, "msg.claim_bind_failed", "database unavailable"))
 		return
 	}
-	if err := s.server.db.ClaimBinding(s.playerID, user.UUID); err != nil {
+	err = s.server.db.ClaimBinding(s.playerID, user.UUID)
+	if errors.Is(err, database.ErrBindingNotFound) {
+		// A valid login can renew an existing link after its cache entry expires.
+		binding, lookupErr := s.server.db.GetBindingByGameUUID(s.playerID)
+		if lookupErr == nil && binding != nil && binding.CBH == 1 && binding.HAUserUUID == user.UUID {
+			err = nil
+		}
+	}
+	if err != nil {
 		s.reply(i18n.T(s.locale, "msg.claim_bind_failed", i18n.T(s.locale, "msg.auth_failed_service")))
 		return
 	}
 	if !s.activateSignIn(user.UUID) {
 		return
 	}
-	s.reply(i18n.T(s.locale, "msg.auth_success", user.Username))
+	s.reply(i18n.T(s.locale, "msg.auth_success"))
 	s.maybeRouteToMatch(ctx)
 }
 
@@ -479,7 +492,7 @@ func (s *session) commandClaim(ctx context.Context, args []string) {
 		return
 	}
 	result, err := s.server.auth.Register(email, s.playerName, password)
-	if err != nil {
+	if err != nil || result == nil || strings.TrimSpace(result.UUID) == "" {
 		s.reply(i18n.T(s.locale, "msg.auth_failed_service"))
 		return
 	}

@@ -17,7 +17,7 @@ var zhMessages = map[string]string{
 	"msg.already_authenticated": "你已经认证过了。",
 	"msg.auth_failed_service":   "认证失败: 服务不可用。",
 	"msg.auth_failed_creds":     "认证失败: 用户名或密码错误。",
-	"msg.auth_success":          "认证成功！欢迎, %s",
+	"msg.auth_success":          "认证成功。",
 	"msg.login_usage":           "用法: /login <邮箱/用户名> <密码>",
 
 	// --- Armorial 账号认领 ---
