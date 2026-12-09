@@ -10,14 +10,17 @@ import (
 	"maps"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"cascade/internal/backend"
+	"cascade/internal/config"
 	"cascade/internal/database"
 	"cascade/internal/protocol"
 )
@@ -272,5 +275,77 @@ func TestPlayerCommandCatalog(t *testing.T) {
 	}
 	if got := slices.Sorted(maps.Keys(playerCommands)); !slices.Equal(got, catalog.Cascade) {
 		t.Fatalf("registered Cascade commands = %v, catalog = %v", got, catalog.Cascade)
+	}
+}
+
+func TestBattleroomGuidanceWaitsForSignedInAndAdmitted(t *testing.T) {
+	for _, admissionFirst := range []bool{false, true} {
+		t.Run(fmt.Sprintf("admissionFirst=%t", admissionFirst), func(t *testing.T) {
+			var admitted atomic.Bool
+			admitted.Store(admissionFirst)
+			requests := make(chan struct{}, 4)
+			control := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodPut || r.URL.Path != "/v1/sessions/test/battleroom-guidance" {
+					t.Errorf("unexpected guidance request: %s %s", r.Method, r.URL)
+				}
+				if admitted.Load() {
+					w.WriteHeader(http.StatusNoContent)
+				} else {
+					w.WriteHeader(http.StatusAccepted)
+				}
+				requests <- struct{}{}
+			}))
+			defer control.Close()
+			target, err := backend.NewClient(config.BackendConfig{ID: "target", ControlURL: control.URL, TrustMode: "open"}, "", "", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			player, proxy := net.Pipe()
+			defer player.Close()
+			defer proxy.Close()
+			sess := &session{
+				server: &Server{rdb: &fakeAuthCache{uuid: "account", ok: true}},
+				client: proxy, writeMu: new(sync.Mutex), backendClient: target, sessionID: "test",
+			}
+			sess.bound.Store(true)
+			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+			defer cancel()
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				sess.waitForBattleroom(ctx)
+			}()
+			if admissionFirst {
+				select {
+				case <-requests:
+					t.Fatal("guidance request sent before sign-in")
+				case <-time.After(1100 * time.Millisecond):
+				}
+			}
+			sess.haUserUUID, sess.authenticated, sess.locale = "account", true, "en"
+			sess.updateGuidanceIdentity()
+			if !admissionFirst {
+				select {
+				case <-requests:
+				case <-ctx.Done():
+					t.Fatal("signed-in player never requested confirmation")
+				}
+				_ = player.SetReadDeadline(time.Now().Add(30 * time.Millisecond))
+				if _, err := protocol.ReadPacket(player); err == nil {
+					t.Fatal("guidance delivered before admission")
+				}
+				admitted.Store(true)
+			}
+			_ = player.SetReadDeadline(time.Now().Add(3 * time.Second))
+			packet, err := protocol.ReadPacket(player)
+			if err != nil || !bytes.Contains(packet.Body, []byte("No other rooms")) {
+				t.Fatalf("battleroom guidance: packet=%v err=%v", packet, err)
+			}
+			select {
+			case <-done:
+			case <-ctx.Done():
+				t.Fatal("guidance loop continued after a successful reply")
+			}
+		})
 	}
 }

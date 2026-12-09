@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"os"
 	"strconv"
 	"strings"
@@ -20,19 +21,20 @@ import (
 )
 
 type session struct {
-	server        *Server
-	client        net.Conn
-	backend       net.Conn
-	backendClient *backend.Client
-	sessionID     string
-	writeMu       *sync.Mutex
-	playerID      string
-	playerName    string
-	haUserUUID    string
-	authenticated bool
-	locale        string
-	chatMessages  []time.Time
-	bound         atomic.Bool
+	server           *Server
+	client           net.Conn
+	backend          net.Conn
+	backendClient    *backend.Client
+	sessionID        string
+	writeMu          *sync.Mutex
+	playerID         string
+	playerName       string
+	haUserUUID       string
+	authenticated    bool
+	locale           string
+	chatMessages     []time.Time
+	bound            atomic.Bool
+	guidanceIdentity atomic.Pointer[guidanceIdentity]
 	// routeOnce guarantees the MCA assignment query runs at most once per
 	// session even though it can be triggered from two places (identity
 	// binding with restored auth, and a successful /login or /claim).
@@ -45,6 +47,9 @@ func (s *session) run(ctx context.Context) {
 	errs := make(chan error, 2)
 	go func() { errs <- s.clientToBackend(sessionCtx) }()
 	go func() { errs <- s.backendToClient(sessionCtx) }()
+	if s.server.cfg.RequireChatSignIn {
+		go s.waitForBattleroom(sessionCtx)
+	}
 	healthInterval := time.Duration(s.server.cfg.HealthIntervalSec) * time.Second
 	if healthInterval <= 0 {
 		healthInterval = 5 * time.Second
@@ -204,6 +209,7 @@ func (s *session) restoreAuth() {
 			(!s.server.cfg.RequireChatSignIn || (binding.CBH == 1 && binding.HAUserUUID == uuid)) {
 			s.haUserUUID = uuid
 			s.authenticated = true
+			s.updateGuidanceIdentity()
 		}
 	}
 }
@@ -239,6 +245,7 @@ func (s *session) handleAuthChat(ctx context.Context, body []byte) bool {
 			uuid, active := s.server.rdb.IsAuthenticated(s.playerID)
 			if !active || uuid != s.haUserUUID {
 				s.authenticated, s.haUserUUID = false, ""
+				s.updateGuidanceIdentity()
 			}
 		}
 		if !s.authenticated && !accountCommand {
@@ -297,7 +304,76 @@ func (s *session) activateSignIn(uuid string) bool {
 		}
 	}
 	s.haUserUUID, s.authenticated = uuid, true
+	s.updateGuidanceIdentity()
 	return true
+}
+
+type guidanceIdentity struct {
+	uuid   string
+	locale string
+}
+
+// updateGuidanceIdentity publishes a read-only snapshot from the client packet loop.
+func (s *session) updateGuidanceIdentity() {
+	if s.authenticated {
+		s.guidanceIdentity.Store(&guidanceIdentity{uuid: s.haUserUUID, locale: s.locale})
+	} else {
+		s.guidanceIdentity.Store(nil)
+	}
+}
+
+func (s *session) waitForBattleroom(ctx context.Context) {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if identity := s.guidanceIdentity.Load(); s.bound.Load() && identity != nil {
+				if s.tryBattleroomGuidance(ctx, identity) {
+					return
+				}
+			}
+		}
+	}
+}
+
+// tryBattleroomGuidance returns true when guidance is complete or the backend
+// cannot support it for this connection.
+func (s *session) tryBattleroomGuidance(ctx context.Context, identity *guidanceIdentity) bool {
+	if uuid, active := s.server.rdb.IsAuthenticated(s.playerID); !active || uuid != identity.uuid {
+		return false
+	}
+	requestCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	confirmed, err := s.backendClient.ConfirmBattleroom(requestCtx, s.sessionID, identity.locale)
+	if err != nil {
+		var apiErr *backend.APIError
+		return errors.As(err, &apiErr) && (apiErr.Status == http.StatusNotFound ||
+			apiErr.Status == http.StatusGone || apiErr.Status == http.StatusForbidden ||
+			apiErr.Status == http.StatusMethodNotAllowed)
+	}
+	if !confirmed {
+		return false
+	}
+	if ctx.Err() == nil {
+		s.reply(s.battleroomGuidance(identity.locale))
+	}
+	return true
+}
+
+func (s *session) battleroomGuidance(locale string) string {
+	const previewSize = 2
+	rooms := s.availableRooms()
+	if len(rooms) == 0 {
+		return i18n.T(locale, "msg.battleroom_empty")
+	}
+	preview := make([]string, 0, min(previewSize, len(rooms)))
+	for _, room := range rooms[:min(previewSize, len(rooms))] {
+		preview = append(preview, fmt.Sprintf("%s — %s (%d/%d)", room.Code, room.Title, room.Players, room.MaxPlayers))
+	}
+	return i18n.T(locale, "msg.battleroom_rooms", strings.Join(preview, ", "), rooms[0].Code)
 }
 
 func (s *session) allowCommand(limit int) bool {
@@ -425,6 +501,7 @@ func (s *session) commandLang(args []string) {
 	}
 	locale := i18n.NormalizeLang(args[0])
 	s.locale = locale
+	s.updateGuidanceIdentity()
 	if s.server.db != nil {
 		_ = s.server.db.SetLang(s.playerID, locale)
 	}

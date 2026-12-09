@@ -222,6 +222,13 @@ func (c *Client) BindIdentity(ctx context.Context, sessionID, token string) erro
 	return c.do(ctx, http.MethodPut, "/sessions/"+url.PathEscape(sessionID)+"/identity", body, nil, true)
 }
 
+// ConfirmBattleroom asks a compatible backend to queue its private guidance.
+func (c *Client) ConfirmBattleroom(ctx context.Context, sessionID, locale string) (bool, error) {
+	body := map[string]string{"locale": locale}
+	status, err := c.doStatus(ctx, http.MethodPut, "/sessions/"+url.PathEscape(sessionID)+"/battleroom-guidance", body, nil, false)
+	return status == http.StatusNoContent, err
+}
+
 func (c *Client) Request(ctx context.Context, method, path string, body any) (json.RawMessage, int, error) {
 	var raw json.RawMessage
 	retry := method == http.MethodGet || method == http.MethodPut || method == http.MethodDelete

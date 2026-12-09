@@ -5,8 +5,10 @@ package i18n
 // rest of the pivot leftovers (knowledge entry 0001): rooms, lobby state,
 // and game protocol behavior belong to the backend.
 var enMessages = map[string]string{
-	"msg.unknown_command": "Unknown command. Type /help to see available commands.",
-	"msg.chat_sign_in":    "Register at %s, then use /login <email/username> <password> to sign in before chatting.",
+	"msg.battleroom_empty": "Start commands with / in chat. No other rooms are available. Use /rooms to check again.",
+	"msg.battleroom_rooms": "Start commands with / in chat. Available rooms: %s. Use /goto %s to join or /rooms to see all rooms.",
+	"msg.unknown_command":  "Unknown command. Type /help to see available commands.",
+	"msg.chat_sign_in":     "Register at %s, then use /login <email/username> <password> to sign in before chatting.",
 	// --- Chat rate limiting ---
 	"msg.rate_limit": "You are sending messages too fast, please try again later.",
 
