@@ -53,6 +53,7 @@ type Snapshot struct {
 	Rooms                    []Room    `json:"rooms"`
 	ExactRoomBinding         bool      `json:"exactRoomBinding,omitempty"`
 	ExactRoomInstanceBinding bool      `json:"exactRoomInstanceBinding,omitempty"`
+	ExactJumpRoomBinding     bool      `json:"exactJumpRoomBinding,omitempty"`
 	RoomSelection            string    `json:"roomSelection,omitempty"`
 }
 
@@ -240,7 +241,9 @@ func (c *Client) BindRoomIdentity(ctx context.Context, sessionID, token, expecte
 	body := map[string]string{"token": token}
 	if expectedRoom != "" {
 		body["expectedRoomCode"] = expectedRoom
-		body["externalJoinType"] = externalJoinType
+		if externalJoinType != "" {
+			body["externalJoinType"] = externalJoinType
+		}
 		if !createdAt.IsZero() {
 			body["expectedRoomCreatedAt"] = createdAt.UTC().Format(time.RFC3339Nano)
 		}

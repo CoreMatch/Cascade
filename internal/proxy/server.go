@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"log"
@@ -252,6 +253,22 @@ func (s *Server) handleConnection(ctx context.Context, clientConn net.Conn, forc
 	s.handleRoutedConnection(ctx, clientConn, forcedBackendID, nil)
 }
 
+const jumpRoomSelectorPrefix = "~goto~"
+
+func jumpRoomSelector(room backend.JumpRoom) string {
+	instance := room.CreatedAt.UTC().Format(time.RFC3339Nano) + " " + room.Code
+	return jumpRoomSelectorPrefix + base64.RawURLEncoding.EncodeToString([]byte(instance))
+}
+
+func (s *Server) selectedJumpRoom(client *backend.Client, selector string) (backend.JumpRoom, bool) {
+	for _, room := range s.directory.JumpRooms("") {
+		if room.Backend == client && room.ExactBinding && jumpRoomSelector(room) == selector {
+			return room, true
+		}
+	}
+	return backend.JumpRoom{}, false
+}
+
 func (s *Server) handleRoutedConnection(ctx context.Context, clientConn net.Conn, forcedBackendID string, ingress *publicationIngress) {
 	defer clientConn.Close()
 	if s.cfg.RegisterTimeoutSec > 0 {
@@ -265,9 +282,8 @@ func (s *Server) handleRoutedConnection(ctx context.Context, clientConn net.Conn
 		return
 	}
 
-	// Route selection. A jump-port connection (forcedBackendID != "") goes
-	// straight to its backend regardless of the room code; a main-listener
-	// connection routes by the Preregister room code as before.
+	// The main listener routes by the preregistration query. A jump port
+	// targets its configured backend and can also pin a room instance.
 	var upstream *backend.Client
 	var expectedRoom string
 	var expectedRoomCreatedAt time.Time
@@ -292,10 +308,32 @@ func (s *Server) handleRoutedConnection(ctx context.Context, clientConn net.Conn
 			return
 		}
 		upstream = client
+		info, err := protocol.DecodePreregister(first.Body)
+		if err != nil {
+			s.sendKick(clientConn, "Invalid handshake")
+			return
+		}
+		if strings.HasPrefix(info.Query, jumpRoomSelectorPrefix) {
+			room, ok := s.selectedJumpRoom(client, info.Query)
+			if !ok {
+				s.sendKick(clientConn, "This room entry is unavailable")
+				return
+			}
+			expectedRoom, expectedRoomCreatedAt = room.Code, room.CreatedAt
+			first, err = protocol.WithPreregisterQuery(first, expectedRoom)
+			if err != nil {
+				s.sendKick(clientConn, "This client cannot select the room")
+				return
+			}
+		}
 	} else {
 		info, err := protocol.DecodePreregister(first.Body)
 		if err != nil {
 			s.sendKick(clientConn, "Invalid handshake")
+			return
+		}
+		if strings.HasPrefix(info.Query, jumpRoomSelectorPrefix) {
+			s.sendKick(clientConn, "This room entry is unavailable")
 			return
 		}
 		upstream, err = s.directory.RouteInitial(info.Query)
@@ -317,7 +355,7 @@ func (s *Server) handleRoutedConnection(ctx context.Context, clientConn net.Conn
 	if err := backend.WritePreamble(backendConn, sessionID); err != nil {
 		return
 	}
-	if ingress != nil {
+	if expectedRoom != "" {
 		if err := protocol.WritePacket(backendConn, first); err != nil {
 			return
 		}

@@ -180,15 +180,18 @@ func (s *session) bindRegisteredPlayer(ctx context.Context, body []byte) error {
 	}
 	bindCtx, cancel := context.WithTimeout(ctx, time.Duration(s.server.cfg.PendingSessionTimeoutSec)*time.Second)
 	defer cancel()
-	if s.publicationIngress == nil {
+	if s.expectedRoom == "" {
 		err = s.backendClient.BindIdentity(bindCtx, s.sessionID, token)
 	} else {
-		ingress := s.publicationIngress
-		route, _, available := s.server.publication.active(ingress.room, ingress.lobby)
-		if !available || route.Backend != s.backendClient || route.Code != s.expectedRoom || !route.CreatedAt.Equal(s.expectedRoomCreatedAt) {
-			return errors.New("published room entry is no longer available")
+		entryType := ""
+		if ingress := s.publicationIngress; ingress != nil {
+			route, _, available := s.server.publication.active(ingress.room, ingress.lobby)
+			if !available || route.Backend != s.backendClient || route.Code != s.expectedRoom || !route.CreatedAt.Equal(s.expectedRoomCreatedAt) {
+				return errors.New("published room entry is no longer available")
+			}
+			entryType = ingress.kind()
 		}
-		err = s.backendClient.BindRoomIdentity(bindCtx, s.sessionID, token, s.expectedRoom, ingress.kind(), s.expectedRoomCreatedAt)
+		err = s.backendClient.BindRoomIdentity(bindCtx, s.sessionID, token, s.expectedRoom, entryType, s.expectedRoomCreatedAt)
 	}
 	if err != nil {
 		return fmt.Errorf("bind backend session identity: %w", err)
@@ -587,6 +590,9 @@ func (s *session) commandGoto(ctx context.Context, args []string) {
 			s.reply(i18n.T(s.locale, "msg.goto_ok", room.Code))
 			target := net.JoinHostPort(host, strconv.Itoa(room.Port))
 			s.server.logger.Printf("[proxy] session %s goto %s -> %s", s.sessionID, room.Code, target)
+			if room.ExactBinding {
+				target += "/" + jumpRoomSelector(room)
+			}
 			s.writeMu.Lock()
 			_ = protocol.WritePacket(s.client, protocol.EncodeReconnect(target))
 			s.writeMu.Unlock()
@@ -605,14 +611,18 @@ func (s *session) roomRoutes() []backend.JumpRoom {
 }
 
 type roomRouteKey struct {
-	backend   *backend.Client
-	code      string
-	port      int
-	createdAt time.Time
+	backend      *backend.Client
+	code         string
+	port         int
+	createdAt    time.Time
+	exactBinding bool
 }
 
 func routeKey(room backend.JumpRoom) roomRouteKey {
-	return roomRouteKey{backend: room.Backend, code: room.Code, port: room.Port, createdAt: room.CreatedAt.UTC()}
+	return roomRouteKey{
+		backend: room.Backend, code: room.Code, port: room.Port,
+		createdAt: room.CreatedAt.UTC(), exactBinding: room.ExactBinding,
+	}
 }
 
 func (s *session) routeStillAvailable(room backend.JumpRoom) bool {

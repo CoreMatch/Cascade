@@ -271,8 +271,9 @@ func (d *Directory) RouteInitial(code string) (*Client, error) {
 // JumpRoom is a room whose backend's jump port targets that room alone.
 type JumpRoom struct {
 	Room
-	Port    int
-	Backend *Client
+	Port         int
+	Backend      *Client
+	ExactBinding bool
 }
 
 // JumpRooms returns the current, unambiguous rooms reachable by a backend jump
@@ -302,7 +303,10 @@ func (d *Directory) JumpRooms(currentBackendID string) []JumpRoom {
 			continue
 		}
 		room.Members = nil
-		rooms = append(rooms, JumpRoom{Room: room, Port: state.Config.JumpPort, Backend: state.Client})
+		rooms = append(rooms, JumpRoom{
+			Room: room, Port: state.Config.JumpPort, Backend: state.Client,
+			ExactBinding: state.Snapshot.ExactJumpRoomBinding && !room.CreatedAt.IsZero(),
+		})
 	}
 	rooms = slices.DeleteFunc(rooms, func(room JumpRoom) bool {
 		return claims[strings.ToUpper(room.Code)] != 1

@@ -283,6 +283,11 @@ func TestProxyBindsRegisteredIdentityOverPlaintextBackend(t *testing.T) {
 // forwarded Preregister packet when a game connection lands on it.
 func startJumpBackend(t *testing.T, backendID, roomsJSON string) (string, string, chan protocol.Packet) {
 	t.Helper()
+	return startJumpBackendWithBinding(t, backendID, roomsJSON, false)
+}
+
+func startJumpBackendWithBinding(t *testing.T, backendID, roomsJSON string, exactJump bool) (string, string, chan protocol.Packet) {
+	t.Helper()
 	gotConn := make(chan protocol.Packet, 1)
 
 	controlListener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -295,7 +300,10 @@ func startJumpBackend(t *testing.T, backendID, roomsJSON string) (string, string
 		_, _ = io.WriteString(w, `{"backendId":"`+backendID+`","status":"ready"}`)
 	})
 	controlMux.HandleFunc("/v1/rooms", func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = io.WriteString(w, `{"backendId":"`+backendID+`","generatedAt":"`+time.Now().UTC().Format(time.RFC3339Nano)+`","rooms":`+roomsJSON+`}`)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"backendId": backendID, "generatedAt": time.Now(),
+			"exactJumpRoomBinding": exactJump, "rooms": json.RawMessage(roomsJSON),
+		})
 	})
 	controlMux.HandleFunc("POST /v1/rooms/{code}/join-eligibility", func(w http.ResponseWriter, r *http.Request) {
 		var player map[string]string
@@ -432,8 +440,9 @@ func TestCommandGotoSendsReconnectToJumpPort(t *testing.T) {
 	}
 	writeProxyTestFile(t, signingKeyPath, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: signingDER}), 0o600)
 
-	roomsJSON := `[{"code":"GAME1","title":"Game One","maxPlayers":8,"players":2,"inGame":false}]`
-	targetControl, targetGame, _ := startJumpBackend(t, "target", roomsJSON)
+	createdAt := time.Now().UTC()
+	roomsJSON := `[{"code":"GAME1","title":"Game One","maxPlayers":8,"players":2,"inGame":false,"createdAt":"` + createdAt.Format(time.RFC3339Nano) + `"}]`
+	targetControl, targetGame, targetConn := startJumpBackendWithBinding(t, "target", roomsJSON, true)
 
 	cfg := config.Config{
 		GameListenAddr:     "127.0.0.1:0",
@@ -525,9 +534,46 @@ func TestCommandGotoSendsReconnectToJumpPort(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if target != "cascade.example:5201" {
-			t.Fatalf("reconnect target = %q, want cascade.example:5201", target)
+		selector, hasSelector := strings.CutPrefix(target, "cascade.example:5201/"+jumpRoomSelectorPrefix)
+		if !hasSelector || selector == "" {
+			t.Fatalf("reconnect target = %q, expected the room selector on the jump port", target)
 		}
-		return
+		reconnect := func(query string) net.Conn {
+			t.Helper()
+			newPeer, newProxy := net.Pipe()
+			t.Cleanup(func() { newPeer.Close(); newProxy.Close() })
+			_ = newPeer.SetDeadline(time.Now().Add(3 * time.Second))
+			go server.handleConnection(ctx, newProxy, "target")
+			writer := protocol.NewWriter()
+			if err := writer.String("client"); err != nil {
+				t.Fatal(err)
+			}
+			writer.Int32(2)
+			writer.Int32(176)
+			writer.Int32(0)
+			if err := writer.MaybeString(query); err != nil {
+				t.Fatal(err)
+			}
+			if err := protocol.WritePacket(newPeer, writer.Packet(protocol.TypePreregisterReceive)); err != nil {
+				t.Fatal(err)
+			}
+			return newPeer
+		}
+		stale := backend.JumpRoom{Room: backend.Room{Code: "GAME1", CreatedAt: createdAt.Add(-time.Second)}}
+		staleReply, err := protocol.ReadPacket(reconnect(jumpRoomSelector(stale)))
+		if err != nil || staleReply.Type != protocol.TypeKick {
+			t.Fatalf("a stale jump was not refused: packet=%v, err=%v", staleReply, err)
+		}
+		reconnect(jumpRoomSelectorPrefix + selector)
+		select {
+		case packet := <-targetConn:
+			info, err := protocol.DecodePreregister(packet.Body)
+			if err != nil || info.Query != "GAME1" {
+				t.Fatalf("backend did not receive the exact room code: %v (%v)", info, err)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("current jump did not reach its backend")
+		}
+		break
 	}
 }
