@@ -115,3 +115,41 @@ func TestJumpRoomsRequireFreshAvailableExactRoutes(t *testing.T) {
 		t.Fatalf("JumpRooms = %+v", got)
 	}
 }
+
+func TestPublishedRoomRequiresFreshUniqueExactBackend(t *testing.T) {
+	now := time.Now()
+	room := Room{Code: "ARENA", ExternalRoomAccess: "code-only"}
+	state := func(id string, rooms ...Room) *BackendState {
+		return &BackendState{
+			Client: &Client{ID: id}, Healthy: true, LastSnapshot: now,
+			Snapshot: Snapshot{BackendID: id, GeneratedAt: now, Rooms: rooms, ExactRoomBinding: true},
+		}
+	}
+	arena := state("backend-a", room)
+	other := state("backend-b", Room{Code: "OTHER"})
+	directory := &Directory{backends: map[string]*BackendState{"backend-a": arena, "backend-b": other}, snapshotEvery: time.Second}
+
+	assertRoutable := func(expected bool) {
+		t.Helper()
+		route, ok := directory.PublishedRoom("backend-a", "ARENA")
+		if ok != expected || (ok && route.Backend != arena.Client) {
+			t.Fatalf("published room route = %v, available = %t, want %t", route, ok, expected)
+		}
+	}
+	assertRoutable(true)
+	arena.Snapshot.Rooms = append(arena.Snapshot.Rooms, Room{Code: "ANOTHER"})
+	assertRoutable(false)
+	arena.Snapshot.RoomSelection = "preregister-query"
+	assertRoutable(true)
+
+	other.Snapshot.Rooms = append(other.Snapshot.Rooms, room)
+	assertRoutable(false)
+	other.LastSnapshot = now.Add(-time.Minute)
+	assertRoutable(true)
+
+	arena.Snapshot.ExactRoomBinding = false
+	assertRoutable(false)
+	arena.Snapshot.ExactRoomBinding = true
+	arena.Snapshot.Rooms = nil
+	assertRoutable(false)
+}

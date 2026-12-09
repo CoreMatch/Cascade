@@ -258,6 +258,37 @@ func DecodePreregister(body []byte) (PreregisterInfo, error) {
 	return info, nil
 }
 
+// WithPreregisterQuery replaces only the optional query field. Later fields
+// and client-specific extensions remain intact.
+func WithPreregisterQuery(packet Packet, code string) (Packet, error) {
+	r := NewReader(packet.Body)
+	if _, err := r.String(); err != nil {
+		return Packet{}, err
+	}
+	version, err := r.Int32()
+	if err != nil {
+		return Packet{}, err
+	}
+	if packet.Type != TypePreregisterReceive || version < 2 {
+		return Packet{}, fmt.Errorf("preregister packet does not support a room query")
+	}
+	if err := r.Skip(8); err != nil {
+		return Packet{}, err
+	}
+	start := r.off
+	if _, err := r.MaybeString(); err != nil {
+		return Packet{}, err
+	}
+	w := NewWriter()
+	w.Raw(packet.Body[:start])
+	w.Bool(true)
+	if err := w.String(code); err != nil {
+		return Packet{}, err
+	}
+	w.Raw(packet.Body[r.off:])
+	return w.Packet(packet.Type), nil
+}
+
 func RequireNoError(err error) {
 	if err != nil {
 		panic(fmt.Sprintf("protocol encode failed: %v", err))

@@ -313,6 +313,46 @@ func (d *Directory) JumpRooms(currentBackendID string) []JumpRoom {
 	return rooms
 }
 
+// PublicationRoute is a backend's current claim to an exact published room.
+type PublicationRoute struct {
+	Room
+	Backend      *Client
+	RewriteQuery bool
+}
+
+// PublishedRoom requires a fresh, unique claim by the configured backend and
+// an explicit guarantee that it verifies the selected room during binding.
+func (d *Directory) PublishedRoom(backendID, code string) (PublicationRoute, bool) {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	cutoff := time.Now().Add(-2 * d.snapshotEvery)
+	var route PublicationRoute
+	claims := 0
+	for id, state := range d.backends {
+		if state.LastSnapshot.Before(cutoff) || state.Snapshot.GeneratedAt.Before(cutoff) || state.Snapshot.BackendID != id {
+			continue
+		}
+		for _, room := range state.Snapshot.Rooms {
+			if !strings.EqualFold(room.Code, code) {
+				continue
+			}
+			claims++
+			if id != backendID || !state.Healthy || !state.Snapshot.ExactRoomBinding {
+				continue
+			}
+			rewriteQuery := len(state.Snapshot.Rooms) > 1
+			if rewriteQuery && state.Snapshot.RoomSelection != "preregister-query" {
+				continue
+			}
+			switch room.ExternalRoomAccess {
+			case "code-only", "code-and-lobby":
+				route = PublicationRoute{Room: room, Backend: state.Client, RewriteQuery: rewriteQuery}
+			}
+		}
+	}
+	return route, claims == 1 && route.Backend != nil
+}
+
 func (d *Directory) SnapshotRooms() []Room {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
