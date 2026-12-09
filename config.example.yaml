@@ -32,6 +32,9 @@ register_timeout_sec: 5
 read_timeout_sec: 90
 max_connections: 0               # 0 = 不限制
 chat_rate_limit: 5
+# Enable together with Redis and Armorial; use the public account registration page.
+# require_chat_sign_in: true
+# chat_registration_url: "https://auth.example.net/register"
 
 # --- 后端 ---
 # default_backend_id 必填；每个后端必须提供 id、control_url、game_address。

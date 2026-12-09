@@ -2,6 +2,7 @@ package i18n
 
 // zhMessages 与 enMessages 一一对应；键集合必须保持一致。
 var zhMessages = map[string]string{
+	"msg.chat_sign_in": "请在 %s 注册，然后输入 /login <邮箱或用户名> <密码> 登录后再聊天。",
 	// --- 聊天限流 ---
 	"msg.rate_limit": "消息发送过快，请稍后再试。",
 

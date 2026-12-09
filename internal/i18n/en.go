@@ -5,6 +5,7 @@ package i18n
 // rest of the pivot leftovers (knowledge entry 0001): rooms, lobby state,
 // and game protocol behavior belong to the backend.
 var enMessages = map[string]string{
+	"msg.chat_sign_in": "Register at %s, then use /login <email/username> <password> to sign in before chatting.",
 	// --- Chat rate limiting ---
 	"msg.rate_limit": "You are sending messages too fast, please try again later.",
 

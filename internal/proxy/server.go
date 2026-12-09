@@ -273,6 +273,15 @@ func (s *Server) sendKick(conn net.Conn, reason string) {
 }
 
 func (s *Server) validate() error {
+	if s.cfg.RequireChatSignIn {
+		if s.db == nil || s.rdb == nil || s.auth == nil {
+			return errors.New("require_chat_sign_in needs the database, Redis, and Armorial authentication")
+		}
+		entry, err := url.Parse(s.cfg.ChatRegistrationURL)
+		if err != nil || (entry.Scheme != "https" && entry.Scheme != "http") || entry.Hostname() == "" || entry.User != nil {
+			return errors.New("chat_registration_url must be a public HTTP or HTTPS registration page")
+		}
+	}
 	if s.directory == nil || s.signer == nil {
 		return errors.New("proxy is not initialized")
 	}

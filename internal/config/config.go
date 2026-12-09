@@ -60,13 +60,13 @@ type BackendConfig struct {
 
 // Config holds all runtime configuration.
 type Config struct {
-	GameListenAddr           string
-	HTTPListenAddr           string
+	GameListenAddr string
+	HTTPListenAddr string
 	// PublicGameHost is the host (domain or IP) vanilla clients use to reach the
 	// proxy. It is placed into PACKET_RECONNECT_TO targets together with a
 	// backend jump port, so it must be publicly resolvable/reachable. Empty
 	// disables the lobby jump (the proxy then refuses /goto).
-	PublicGameHost string
+	PublicGameHost           string
 	DBType                   string // "sqlite" or "mysql"
 	DBPath                   string // SQLite path (used when DBType=sqlite)
 	MySQLDSN                 string // MySQL DSN (used when DBType=mysql), e.g. "user:pass@tcp(host:3306)/dbname?parseTime=true"
@@ -83,7 +83,9 @@ type Config struct {
 	RegisterTimeoutSec       int
 	ReadTimeoutSec           int
 	MaxConnections           int
-	ChatRateLimit            int // max messages per second per player
+	RequireChatSignIn        bool
+	ChatRegistrationURL      string // Public account registration page
+	ChatRateLimit            int    // max messages per second per player
 	DefaultBackendID         string
 	Backends                 []BackendConfig
 	ProxyIssuer              string
@@ -123,6 +125,8 @@ type fileConfig struct {
 	RegisterTimeoutSec       int             `yaml:"register_timeout_sec"`
 	ReadTimeoutSec           int             `yaml:"read_timeout_sec"`
 	MaxConnections           int             `yaml:"max_connections"`
+	RequireChatSignIn        bool            `yaml:"require_chat_sign_in"`
+	ChatRegistrationURL      string          `yaml:"chat_registration_url"`
 	ChatRateLimit            int             `yaml:"chat_rate_limit"`
 	DefaultBackendID         string          `yaml:"default_backend_id"`
 	Backends                 []BackendConfig `yaml:"backends"`
@@ -311,6 +315,8 @@ func fileConfigToConfig(fc fileConfig) Config {
 		RegisterTimeoutSec:       fc.RegisterTimeoutSec,
 		ReadTimeoutSec:           fc.ReadTimeoutSec,
 		MaxConnections:           fc.MaxConnections,
+		RequireChatSignIn:        fc.RequireChatSignIn,
+		ChatRegistrationURL:      fc.ChatRegistrationURL,
 		ChatRateLimit:            fc.ChatRateLimit,
 		DefaultBackendID:         fc.DefaultBackendID,
 		Backends:                 fc.Backends,

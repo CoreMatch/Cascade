@@ -198,8 +198,9 @@ func (s *session) restoreAuth() {
 	if s.server.rdb == nil || s.server.db == nil {
 		return
 	}
-	if uuid, ok := s.server.rdb.IsAuthenticated(s.playerID); ok {
-		if binding, err := s.server.db.GetBindingByGameUUID(s.playerID); err == nil && binding != nil {
+	if uuid, ok := s.server.rdb.IsAuthenticated(s.playerID); ok && uuid != "" {
+		if binding, err := s.server.db.GetBindingByGameUUID(s.playerID); err == nil && binding != nil &&
+			(!s.server.cfg.RequireChatSignIn || (binding.CBH == 1 && binding.HAUserUUID == uuid)) {
 			s.haUserUUID = uuid
 			s.authenticated = true
 		}
@@ -208,15 +209,26 @@ func (s *session) restoreAuth() {
 
 func (s *session) handleAuthChat(ctx context.Context, body []byte) bool {
 	message, err := protocol.DecodeChatReceive(body)
-	if err != nil || !strings.HasPrefix(message, "/") {
-		return false
+	gated := s.server.cfg.RequireChatSignIn
+	if err != nil {
+		return gated
 	}
-	parts := strings.Fields(message[1:])
-	if len(parts) == 0 {
-		return false
+
+	command, args := cascadeCommand(message)
+	accountCommand := command == "login" || command == "claim"
+	if gated {
+		if s.authenticated {
+			uuid, active := s.server.rdb.IsAuthenticated(s.playerID)
+			if !active || uuid != s.haUserUUID {
+				s.authenticated, s.haUserUUID = false, ""
+			}
+		}
+		if !s.authenticated && !accountCommand {
+			s.replySignInGuidance()
+			return true
+		}
 	}
-	command := strings.ToLower(parts[0])
-	args := parts[1:]
+
 	switch command {
 	case "login", "claim", "whoami", "lang", "goto", "rooms":
 	default:
@@ -225,22 +237,58 @@ func (s *session) handleAuthChat(ctx context.Context, body []byte) bool {
 	rateLimit := s.server.cfg.ChatRateLimit
 	if rateLimit > 0 && !s.allowCommand(rateLimit) {
 		s.reply(i18n.T(s.locale, "msg.rate_limit"))
-		return true
+	} else {
+		switch command {
+		case "login":
+			s.commandLogin(ctx, args)
+		case "claim":
+			s.commandClaim(ctx, args)
+		case "whoami":
+			s.commandWhoAmI()
+		case "lang":
+			s.commandLang(args)
+		case "goto":
+			s.commandGoto(args)
+		case "rooms":
+			s.commandRooms()
+		}
 	}
-	switch command {
-	case "login":
-		s.commandLogin(ctx, args)
-	case "claim":
-		s.commandClaim(ctx, args)
-	case "whoami":
-		s.commandWhoAmI()
-	case "lang":
-		s.commandLang(args)
-	case "goto":
-		s.commandGoto(args)
-	case "rooms":
-		s.commandRooms()
+	if gated && accountCommand && !s.authenticated {
+		s.replySignInGuidance()
 	}
+	return true
+}
+
+func cascadeCommand(message string) (string, []string) {
+	if !strings.HasPrefix(message, "/") {
+		return "", nil
+	}
+	token, arguments := message[1:], ""
+	if separator := strings.IndexAny(token, " \t"); separator >= 0 {
+		token, arguments = token[:separator], token[separator+1:]
+	}
+	for i := 0; i < len(token); i++ {
+		if token[i] >= 128 {
+			return "", nil
+		}
+	}
+	token = strings.ToLower(token)
+	token = strings.TrimPrefix(token, "cascade:")
+	return token, strings.Fields(arguments)
+}
+
+func (s *session) replySignInGuidance() {
+	s.reply(i18n.T(s.locale, "msg.chat_sign_in", s.server.cfg.ChatRegistrationURL))
+}
+
+func (s *session) activateSignIn(uuid string) bool {
+	if s.server.rdb != nil {
+		if err := s.server.rdb.SetAuthenticated(s.playerID, uuid, 24*time.Hour); err != nil && s.server.cfg.RequireChatSignIn {
+			s.reply(i18n.T(s.locale, "msg.auth_failed_service"))
+			return false
+		}
+	}
+	s.haUserUUID, s.authenticated = uuid, true
 	return true
 }
 
@@ -262,7 +310,7 @@ func (s *session) allowCommand(limit int) bool {
 }
 
 func (s *session) commandLogin(ctx context.Context, args []string) {
-	if len(args) < 2 {
+	if len(args) != 2 {
 		s.reply(i18n.T(s.locale, "msg.login_usage"))
 		return
 	}
@@ -288,19 +336,18 @@ func (s *session) commandLogin(ctx context.Context, args []string) {
 		return
 	}
 	if err := s.server.db.ClaimBinding(s.playerID, user.UUID); err != nil {
-		s.reply(i18n.T(s.locale, "msg.claim_bind_failed", err.Error()))
+		s.reply(i18n.T(s.locale, "msg.claim_bind_failed", i18n.T(s.locale, "msg.auth_failed_service")))
 		return
 	}
-	s.haUserUUID, s.authenticated = user.UUID, true
-	if s.server.rdb != nil {
-		_ = s.server.rdb.SetAuthenticated(s.playerID, user.UUID, 24*time.Hour)
+	if !s.activateSignIn(user.UUID) {
+		return
 	}
 	s.reply(i18n.T(s.locale, "msg.auth_success", user.Username))
 	s.maybeRouteToMatch(ctx)
 }
 
 func (s *session) commandClaim(ctx context.Context, args []string) {
-	if len(args) < 2 {
+	if len(args) != 2 {
 		s.reply(i18n.T(s.locale, "msg.claim_usage"))
 		return
 	}
@@ -328,19 +375,17 @@ func (s *session) commandClaim(ctx context.Context, args []string) {
 	}
 	result, err := s.server.auth.Register(email, s.playerName, password)
 	if err != nil {
-		s.reply(i18n.T(s.locale, "msg.claim_failed", err.Error()))
+		s.reply(i18n.T(s.locale, "msg.auth_failed_service"))
 		return
 	}
 	if err := s.server.db.ClaimBinding(s.playerID, result.UUID); err != nil {
-		s.reply(i18n.T(s.locale, "msg.claim_bind_failed", err.Error()))
+		s.reply(i18n.T(s.locale, "msg.claim_bind_failed", i18n.T(s.locale, "msg.auth_failed_service")))
 		return
 	}
-	s.haUserUUID, s.authenticated = result.UUID, true
-	if s.server.rdb != nil {
-		_ = s.server.rdb.SetAuthenticated(s.playerID, result.UUID, 24*time.Hour)
+	if !s.activateSignIn(result.UUID) {
+		return
 	}
 	s.reply(i18n.T(s.locale, "msg.claim_success"))
-	s.reply(i18n.T(s.locale, "msg.claim_email", email))
 	s.reply(i18n.T(s.locale, "msg.claim_remember"))
 	s.maybeRouteToMatch(ctx)
 }

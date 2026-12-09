@@ -81,7 +81,7 @@ func TestAuthHandlerLeavesBackendCommandsUnmodified(t *testing.T) {
 	if err := writer.String("/start"); err != nil {
 		t.Fatal(err)
 	}
-	sess := &session{}
+	sess := &session{server: &Server{}}
 	if sess.handleAuthChat(context.Background(), writer.Bytes()) {
 		t.Fatal("backend-owned /start command was consumed by proxy")
 	}
@@ -193,5 +193,60 @@ func TestRestoreAuthWithoutRedisOrDatabaseIsANoOp(t *testing.T) {
 	sess.restoreAuth() // must not panic
 	if sess.authenticated {
 		t.Fatal("session became authenticated without a cache or database")
+	}
+}
+
+func TestChatSignInGate(t *testing.T) {
+	const registration = "https://account.example.net/register"
+	for _, tc := range []struct {
+		name     string
+		message  string
+		signedIn bool
+		active   bool
+		want     []string
+	}{
+		{"ordinary chat", "hello", false, false, []string{registration}},
+		{"backend command", "/help", false, false, []string{registration}},
+		{"proxy command", "/rooms", false, false, []string{registration}},
+		{"malformed command", "/avalon::start", false, false, []string{registration}},
+		{"qualified account command", "/CaScAdE:LoGiN\temail@example.net", false, false, []string{"Usage: /login", registration}},
+		{"failed login", "/login email@example.net secret", false, false, []string{"Authentication service is not configured", registration}},
+		{"expired", "/start", true, false, []string{registration}},
+		{"active", "/avalon:start", true, true, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			peer, proxy := net.Pipe()
+			t.Cleanup(func() { peer.Close(); proxy.Close() })
+			if err := peer.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			server := &Server{rdb: &fakeAuthCache{uuid: "account", ok: tc.active}}
+			server.cfg.RequireChatSignIn = true
+			server.cfg.ChatRegistrationURL = registration
+			sess := &session{client: proxy, server: server, writeMu: new(sync.Mutex), authenticated: tc.signedIn, haUserUUID: "account"}
+			writer := protocol.NewWriter()
+			if err := writer.String(tc.message); err != nil {
+				t.Fatal(err)
+			}
+			handled := make(chan bool, 1)
+			go func() { handled <- sess.handleAuthChat(context.Background(), writer.Bytes()) }()
+			for _, want := range tc.want {
+				packet, err := protocol.ReadPacket(peer)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !bytes.Contains(packet.Body, []byte(want)) || bytes.Contains(packet.Body, []byte("secret")) {
+					t.Fatalf("unexpected private reply: %q", packet.Body)
+				}
+			}
+			select {
+			case got := <-handled:
+				if got != (len(tc.want) > 0) {
+					t.Fatalf("handled = %v", got)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("chat handler did not finish")
+			}
+		})
 	}
 }
