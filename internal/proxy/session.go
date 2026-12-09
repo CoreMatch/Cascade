@@ -208,6 +208,23 @@ func (s *session) restoreAuth() {
 	}
 }
 
+var playerCommands = map[string]func(*session, context.Context, []string){
+	"login": (*session).commandLogin,
+	"claim": (*session).commandClaim,
+	"whoami": func(s *session, _ context.Context, _ []string) {
+		s.commandWhoAmI()
+	},
+	"lang": func(s *session, _ context.Context, args []string) {
+		s.commandLang(args)
+	},
+	"goto": func(s *session, _ context.Context, args []string) {
+		s.commandGoto(args)
+	},
+	"rooms": func(s *session, _ context.Context, _ []string) {
+		s.commandRooms()
+	},
+}
+
 func (s *session) handleAuthChat(ctx context.Context, body []byte) bool {
 	message, err := protocol.DecodeChatReceive(body)
 	gated := s.server.cfg.RequireChatSignIn
@@ -215,7 +232,7 @@ func (s *session) handleAuthChat(ctx context.Context, body []byte) bool {
 		return gated
 	}
 
-	command, args := cascadeCommand(message)
+	command, args, qualified := cascadeCommand(message)
 	accountCommand := command == "login" || command == "claim"
 	if gated {
 		if s.authenticated {
@@ -230,29 +247,19 @@ func (s *session) handleAuthChat(ctx context.Context, body []byte) bool {
 		}
 	}
 
-	switch command {
-	case "login", "claim", "whoami", "lang", "goto", "rooms":
-	default:
+	run, ok := playerCommands[command]
+	if !ok {
+		if qualified {
+			s.reply(i18n.T(s.locale, "msg.unknown_command"))
+			return true
+		}
 		return false
 	}
 	rateLimit := s.server.cfg.ChatRateLimit
 	if rateLimit > 0 && !s.allowCommand(rateLimit) {
 		s.reply(i18n.T(s.locale, "msg.rate_limit"))
 	} else {
-		switch command {
-		case "login":
-			s.commandLogin(ctx, args)
-		case "claim":
-			s.commandClaim(ctx, args)
-		case "whoami":
-			s.commandWhoAmI()
-		case "lang":
-			s.commandLang(args)
-		case "goto":
-			s.commandGoto(args)
-		case "rooms":
-			s.commandRooms()
-		}
+		run(s, ctx, args)
 	}
 	if gated && accountCommand && !s.authenticated {
 		s.replySignInGuidance()
@@ -260,9 +267,9 @@ func (s *session) handleAuthChat(ctx context.Context, body []byte) bool {
 	return true
 }
 
-func cascadeCommand(message string) (string, []string) {
+func cascadeCommand(message string) (string, []string, bool) {
 	if !strings.HasPrefix(message, "/") {
-		return "", nil
+		return "", nil, false
 	}
 	token, arguments := message[1:], ""
 	if separator := strings.IndexAny(token, " \t"); separator >= 0 {
@@ -270,12 +277,12 @@ func cascadeCommand(message string) (string, []string) {
 	}
 	for i := 0; i < len(token); i++ {
 		if token[i] >= 128 {
-			return "", nil
+			return "", nil, false
 		}
 	}
 	token = strings.ToLower(token)
-	token = strings.TrimPrefix(token, "cascade:")
-	return token, strings.Fields(arguments)
+	token, qualified := strings.CutPrefix(token, "cascade:")
+	return token, strings.Fields(arguments), qualified
 }
 
 func (s *session) replySignInGuidance() {

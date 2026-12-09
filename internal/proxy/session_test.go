@@ -3,11 +3,15 @@ package proxy
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"net"
 	"net/http"
+	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -213,6 +217,7 @@ func TestChatSignInGate(t *testing.T) {
 		{"failed login", "/login email@example.net secret", false, false, []string{"Authentication service is not configured", registration}},
 		{"expired", "/start", true, false, []string{registration}},
 		{"active", "/avalon:start", true, true, nil},
+		{"unknown qualified Cascade command", "/cascade:missing", true, true, []string{"/help"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			peer, proxy := net.Pipe()
@@ -248,5 +253,24 @@ func TestChatSignInGate(t *testing.T) {
 				t.Fatal("chat handler did not finish")
 			}
 		})
+	}
+}
+
+// TestPlayerCommandCatalog is run against the shared MC-Contract catalog in CI.
+func TestPlayerCommandCatalog(t *testing.T) {
+	path := os.Getenv("PLAYER_COMMAND_CATALOG")
+	if path == "" {
+		t.Skip("shared catalog checkout not configured")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var catalog struct{ Cascade []string }
+	if err := json.Unmarshal(data, &catalog); err != nil {
+		t.Fatal(err)
+	}
+	if got := slices.Sorted(maps.Keys(playerCommands)); !slices.Equal(got, catalog.Cascade) {
+		t.Fatalf("registered Cascade commands = %v, catalog = %v", got, catalog.Cascade)
 	}
 }
