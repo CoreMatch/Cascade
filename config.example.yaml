@@ -136,3 +136,14 @@ mca:
 #       }
 #     ]
 #   }
+
+# Public room entries require an authorized adapter that registers codes with the
+# stock client resolver. Reserve a second public port when enabling lobby listings.
+# publication:
+#   base_url: "https://publication.example.net"
+#   token: ""
+#   rooms:
+#     - backend_id: backend-a
+#       room_code: GW01
+#       code_port: 5211
+#       lobby_port: 5212

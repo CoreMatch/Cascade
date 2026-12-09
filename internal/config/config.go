@@ -39,6 +39,20 @@ type MCAConfig struct {
 	Targets          []MCATargetConfig `yaml:"targets" json:"targets"`
 }
 
+// PublicationConfig connects Cascade to the deployment's authorized room publisher.
+type PublicationConfig struct {
+	BaseURL string            `yaml:"base_url" json:"baseUrl"`
+	Token   string            `yaml:"token" json:"-"`
+	Rooms   []PublicationRoom `yaml:"rooms" json:"rooms"`
+}
+
+type PublicationRoom struct {
+	BackendID string `yaml:"backend_id" json:"backendId"`
+	Code      string `yaml:"room_code" json:"roomCode"`
+	CodePort  int    `yaml:"code_port" json:"codePort"`
+	LobbyPort int    `yaml:"lobby_port" json:"lobbyPort"`
+}
+
 type BackendConfig struct {
 	ID          string   `yaml:"id" json:"id"`
 	ControlURL  string   `yaml:"control_url" json:"controlUrl"`
@@ -99,6 +113,7 @@ type Config struct {
 	RoomSnapshotIntervalSec  int
 	PendingSessionTimeoutSec int
 	MCA                      MCAConfig
+	Publication              PublicationConfig
 }
 
 // fileConfig mirrors the YAML structure, with a Version field for migration.
@@ -142,6 +157,8 @@ type fileConfig struct {
 	RoomSnapshotIntervalSec  int             `yaml:"room_snapshot_interval_sec"`
 	PendingSessionTimeoutSec int             `yaml:"pending_session_timeout_sec"`
 	MCA                      MCAConfig       `yaml:"mca"`
+
+	Publication PublicationConfig `yaml:"publication"`
 }
 
 // Load reads config.yaml (creating/migrating as needed), then overlays env vars.
@@ -333,6 +350,7 @@ func fileConfigToConfig(fc fileConfig) Config {
 		RoomSnapshotIntervalSec:  fc.RoomSnapshotIntervalSec,
 		PendingSessionTimeoutSec: fc.PendingSessionTimeoutSec,
 		MCA:                      fc.MCA,
+		Publication:              fc.Publication,
 	}
 	// Apply defaults for zero-valued string fields
 	if cfg.GameListenAddr == "" {

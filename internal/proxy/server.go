@@ -7,6 +7,7 @@ import (
 	"log"
 	"net"
 	"net/url"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -42,6 +43,7 @@ type Server struct {
 	// manifest could be loaded is a startup error, an empty manifest yields a
 	// hub that does nothing (zero regression).
 	plugins     *plugin.Hub
+	publication *publication
 	connections atomic.Int32
 }
 
@@ -67,6 +69,10 @@ func NewServer(cfg config.Config, logger *log.Logger, db database.Store, rdb *re
 		directory: directory, signer: signer, mcaRouter: router, plugins: plugins,
 	}
 	if err := server.validate(); err != nil {
+		return nil, err
+	}
+	server.publication, err = newPublication(cfg, directory, logger)
+	if err != nil {
 		return nil, err
 	}
 	return server, nil
@@ -97,6 +103,8 @@ func (s *Server) PluginStatuses() []plugin.PluginStatus {
 }
 
 func (s *Server) Run(ctx context.Context) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	s.directory.Start(ctx)
 
 	// Lobby jump listeners: one extra public port per backend that declares
@@ -134,6 +142,18 @@ func (s *Server) Run(ctx context.Context) error {
 		<-ctx.Done()
 		_ = ln.Close()
 	}()
+	if s.publication != nil {
+		s.listenForPublications(ctx)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			s.publication.run(ctx)
+		}()
+		defer func() {
+			cancel()
+			<-done
+		}()
+	}
 	return s.serveGame(ctx, ln, "")
 }
 
@@ -141,6 +161,12 @@ func (s *Server) Run(ctx context.Context) error {
 // empty for the main listener (route by Preregister room code) and a backend ID
 // for a jump listener (route straight to that backend).
 func (s *Server) serveGame(ctx context.Context, ln net.Listener, forcedBackendID string) error {
+	return s.acceptGame(ctx, ln, func(conn net.Conn) {
+		s.handleConnection(ctx, conn, forcedBackendID)
+	})
+}
+
+func (s *Server) acceptGame(ctx context.Context, ln net.Listener, handle func(net.Conn)) error {
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
@@ -155,7 +181,7 @@ func (s *Server) serveGame(ctx context.Context, ln net.Listener, forcedBackendID
 		}
 		go func() {
 			defer s.connections.Add(-1)
-			s.handleConnection(ctx, conn, forcedBackendID)
+			handle(conn)
 		}()
 	}
 }
@@ -179,7 +205,22 @@ func (s *Server) acquireConnection() bool {
 
 func (s *Server) Ready() bool { return s.directory.Ready() }
 
-func (s *Server) Rooms() []backend.Room { return s.directory.SnapshotRooms() }
+func (s *Server) Rooms() []backend.Room {
+	rooms := s.directory.SnapshotRooms()
+	for i := range rooms {
+		rooms[i].DirectJoinCode, rooms[i].MultiplayerListed = "", nil
+		if s.publication == nil {
+			continue
+		}
+		if room, exists := s.publication.rooms[strings.ToUpper(rooms[i].Code)]; exists {
+			if _, lease, ok := s.publication.active(room, false); ok {
+				rooms[i].DirectJoinCode = lease.DirectJoinCode
+				rooms[i].MultiplayerListed = new(lease.Listed)
+			}
+		}
+	}
+	return rooms
+}
 
 func (s *Server) BackendStatuses() []backend.Status { return s.directory.Statuses() }
 
@@ -208,6 +249,10 @@ func (s *Server) RoomRequest(ctx context.Context, method, code, suffix string, b
 }
 
 func (s *Server) handleConnection(ctx context.Context, clientConn net.Conn, forcedBackendID string) {
+	s.handleRoutedConnection(ctx, clientConn, forcedBackendID, nil)
+}
+
+func (s *Server) handleRoutedConnection(ctx context.Context, clientConn net.Conn, forcedBackendID string, ingress *publicationIngress) {
 	defer clientConn.Close()
 	if s.cfg.RegisterTimeoutSec > 0 {
 		_ = clientConn.SetReadDeadline(time.Now().Add(time.Duration(s.cfg.RegisterTimeoutSec) * time.Second))
@@ -224,7 +269,22 @@ func (s *Server) handleConnection(ctx context.Context, clientConn net.Conn, forc
 	// straight to its backend regardless of the room code; a main-listener
 	// connection routes by the Preregister room code as before.
 	var upstream *backend.Client
-	if forcedBackendID != "" {
+	var expectedRoom string
+	if ingress != nil {
+		route, _, ok := s.publication.active(ingress.room, ingress.lobby)
+		if !ok {
+			s.sendKick(clientConn, "This room entry is unavailable")
+			return
+		}
+		upstream, expectedRoom = route.Backend, route.Code
+		if route.RewriteQuery {
+			first, err = protocol.WithPreregisterQuery(first, expectedRoom)
+			if err != nil {
+				s.sendKick(clientConn, "This client cannot select the published room")
+				return
+			}
+		}
+	} else if forcedBackendID != "" {
 		client, ok := s.directory.Client(forcedBackendID)
 		if !ok || !s.directory.BackendHealthy(forcedBackendID) {
 			s.sendKick(clientConn, "Backend unavailable")
@@ -256,12 +316,16 @@ func (s *Server) handleConnection(ctx context.Context, clientConn net.Conn, forc
 	if err := backend.WritePreamble(backendConn, sessionID); err != nil {
 		return
 	}
-	if err := writeFull(backendConn, firstRaw); err != nil {
+	if ingress != nil {
+		if err := protocol.WritePacket(backendConn, first); err != nil {
+			return
+		}
+	} else if err := writeFull(backendConn, firstRaw); err != nil {
 		return
 	}
 	sess := &session{
 		server: s, client: clientConn, backend: backendConn,
-		backendClient: upstream, sessionID: sessionID,
+		backendClient: upstream, sessionID: sessionID, expectedRoom: expectedRoom, publicationIngress: ingress,
 		writeMu: &sync.Mutex{},
 	}
 	sess.run(ctx)

@@ -21,20 +21,22 @@ import (
 )
 
 type session struct {
-	server           *Server
-	client           net.Conn
-	backend          net.Conn
-	backendClient    *backend.Client
-	sessionID        string
-	writeMu          *sync.Mutex
-	playerID         string
-	playerName       string
-	haUserUUID       string
-	authenticated    bool
-	locale           string
-	chatMessages     []time.Time
-	bound            atomic.Bool
-	guidanceIdentity atomic.Pointer[guidanceIdentity]
+	server             *Server
+	client             net.Conn
+	backend            net.Conn
+	backendClient      *backend.Client
+	sessionID          string
+	writeMu            *sync.Mutex
+	playerID           string
+	playerName         string
+	haUserUUID         string
+	authenticated      bool
+	locale             string
+	chatMessages       []time.Time
+	expectedRoom       string
+	publicationIngress *publicationIngress
+	bound              atomic.Bool
+	guidanceIdentity   atomic.Pointer[guidanceIdentity]
 	// routeOnce guarantees the MCA assignment query runs at most once per
 	// session even though it can be triggered from two places (identity
 	// binding with restored auth, and a successful /login or /claim).
@@ -176,7 +178,17 @@ func (s *session) bindRegisteredPlayer(ctx context.Context, body []byte) error {
 	}
 	bindCtx, cancel := context.WithTimeout(ctx, time.Duration(s.server.cfg.PendingSessionTimeoutSec)*time.Second)
 	defer cancel()
-	if err := s.backendClient.BindIdentity(bindCtx, s.sessionID, token); err != nil {
+	if s.publicationIngress == nil {
+		err = s.backendClient.BindIdentity(bindCtx, s.sessionID, token)
+	} else {
+		ingress := s.publicationIngress
+		route, _, available := s.server.publication.active(ingress.room, ingress.lobby)
+		if !available || route.Backend != s.backendClient || route.Code != s.expectedRoom {
+			return errors.New("published room entry is no longer available")
+		}
+		err = s.backendClient.BindRoomIdentity(bindCtx, s.sessionID, token, s.expectedRoom, ingress.kind())
+	}
+	if err != nil {
 		return fmt.Errorf("bind backend session identity: %w", err)
 	}
 	return nil
