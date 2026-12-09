@@ -34,6 +34,7 @@ max_connections: 0               # 0 = 不限制
 chat_rate_limit: 5
 # Enable together with Redis and Armorial; use the public account registration page.
 # require_chat_sign_in: true
+# command_cutover: true # Require the matching slash-only Avalon catalog on every backend.
 # chat_registration_url: "https://auth.example.net/register"
 
 # --- 后端 ---

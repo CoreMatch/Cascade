@@ -273,6 +273,10 @@ func (s *Server) sendKick(conn net.Conn, reason string) {
 }
 
 func (s *Server) validate() error {
+	if s.cfg.CommandCutover && !s.cfg.RequireChatSignIn {
+		return errors.New("command_cutover requires require_chat_sign_in")
+	}
+
 	if s.cfg.RequireChatSignIn {
 		if s.db == nil || s.rdb == nil || s.auth == nil {
 			return errors.New("require_chat_sign_in needs the database, Redis, and Armorial authentication")

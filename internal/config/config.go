@@ -84,6 +84,7 @@ type Config struct {
 	ReadTimeoutSec           int
 	MaxConnections           int
 	RequireChatSignIn        bool
+	CommandCutover           bool
 	ChatRegistrationURL      string // Public account registration page
 	ChatRateLimit            int    // max messages per second per player
 	DefaultBackendID         string
@@ -126,6 +127,7 @@ type fileConfig struct {
 	ReadTimeoutSec           int             `yaml:"read_timeout_sec"`
 	MaxConnections           int             `yaml:"max_connections"`
 	RequireChatSignIn        bool            `yaml:"require_chat_sign_in"`
+	CommandCutover           bool            `yaml:"command_cutover"`
 	ChatRegistrationURL      string          `yaml:"chat_registration_url"`
 	ChatRateLimit            int             `yaml:"chat_rate_limit"`
 	DefaultBackendID         string          `yaml:"default_backend_id"`
@@ -316,6 +318,7 @@ func fileConfigToConfig(fc fileConfig) Config {
 		ReadTimeoutSec:           fc.ReadTimeoutSec,
 		MaxConnections:           fc.MaxConnections,
 		RequireChatSignIn:        fc.RequireChatSignIn,
+		CommandCutover:           fc.CommandCutover,
 		ChatRegistrationURL:      fc.ChatRegistrationURL,
 		ChatRateLimit:            fc.ChatRateLimit,
 		DefaultBackendID:         fc.DefaultBackendID,

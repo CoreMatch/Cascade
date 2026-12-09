@@ -3,6 +3,7 @@ package proxy
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -270,6 +271,9 @@ func TestPlayerCommandCatalog(t *testing.T) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if digest := fmt.Sprintf("%x", sha256.Sum256(data)); digest != backend.PlayerCatalogDigest {
+		t.Fatalf("compiled command catalog digest = %s, shared catalog digest = %s", backend.PlayerCatalogDigest, digest)
 	}
 	var catalog struct{ Cascade []string }
 	if err := json.Unmarshal(data, &catalog); err != nil {

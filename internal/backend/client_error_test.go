@@ -2,6 +2,8 @@ package backend
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -29,23 +31,23 @@ func plainTestClient(t *testing.T, serverURL, backendID string) *Client {
 
 func TestHealthRejectsNotReadyMismatchAndAPIErrors(t *testing.T) {
 	for _, test := range []struct {
-		name      string
-		payload   string
-		status    int
-		wantErr   string
-		wantCode  string
+		name     string
+		payload  string
+		status   int
+		wantErr  string
+		wantCode string
 	}{
 		{
-			name:     "backend reports not ready",
-			payload:  `{"backendId":"backend-a","status":"not_ready"}`,
-			status:   http.StatusOK,
-			wantErr:  "not ready",
+			name:    "backend reports not ready",
+			payload: `{"backendId":"backend-a","status":"not_ready"}`,
+			status:  http.StatusOK,
+			wantErr: "not ready",
 		},
 		{
-			name:     "backend ID mismatch",
-			payload:  `{"backendId":"some-other-backend","status":"ready"}`,
-			status:   http.StatusOK,
-			wantErr:  "mismatched backend ID",
+			name:    "backend ID mismatch",
+			payload: `{"backendId":"some-other-backend","status":"ready"}`,
+			status:  http.StatusOK,
+			wantErr: "mismatched backend ID",
 		},
 		{
 			name:     "trust strategy rejection surfaces the stable code",
@@ -204,5 +206,58 @@ func TestRequestHonorsContextDeadline(t *testing.T) {
 	}
 	if time.Since(start) > 250*time.Millisecond {
 		t.Fatalf("context deadline was not honored promptly: %v", time.Since(start))
+	}
+}
+
+func TestCommandCutoverChecksCatalogBeforeRouting(t *testing.T) {
+	for _, test := range []struct {
+		name, cascade, avalon string
+		compatible            bool
+	}{
+		{"both legacy", "", "", true},
+		{"both enabled", PlayerCatalogDigest, PlayerCatalogDigest, true},
+		{"old proxy", "", PlayerCatalogDigest, false},
+		{"old backend", PlayerCatalogDigest, "", false},
+		{"different catalogs", PlayerCatalogDigest, "different", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/v1/health":
+					_ = json.NewEncoder(w).Encode(map[string]string{
+						"backendId": "backend-a", "status": "ready", "playerCommandCatalog": test.avalon,
+					})
+				case "/v1/sessions/session/identity":
+					var body map[string]string
+					_ = json.NewDecoder(r.Body).Decode(&body)
+					if body["playerCommandCatalog"] != test.cascade {
+						t.Errorf("identity request catalog = %q, want %q", body["playerCommandCatalog"], test.cascade)
+					}
+					w.WriteHeader(http.StatusNoContent)
+				default:
+					t.Errorf("unexpected control request %s", r.URL.Path)
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+			client := plainTestClient(t, server.URL, "backend-a")
+			client.commandCatalog = test.cascade
+			ctx := context.Background()
+			err := client.Health(ctx)
+			state := &BackendState{Healthy: true, Successes: 3}
+			recordHealthResult(state, err, time.Now())
+			if test.compatible {
+				if err != nil || !state.Healthy {
+					t.Fatalf("matching catalogs not ready: %v", err)
+				}
+				if err := client.BindIdentity(ctx, "session", "token"); err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			if !errors.Is(err, errCommandCatalogMismatch) || state.Healthy {
+				t.Fatalf("mismatched backend remained routable: %v", err)
+			}
+		})
 	}
 }

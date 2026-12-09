@@ -51,9 +51,15 @@ type Snapshot struct {
 	Rooms       []Room    `json:"rooms"`
 }
 
+// PlayerCatalogDigest is verified against MC-Contract's player command catalog in CI.
+const PlayerCatalogDigest = "456baf3198dc32b417c770903793867c55c1e63889e71c04b4368408a174833e"
+
+var errCommandCatalogMismatch = errors.New("incompatible player command catalog")
+
 type Health struct {
-	BackendID string `json:"backendId"`
-	Status    string `json:"status"`
+	BackendID            string `json:"backendId"`
+	Status               string `json:"status"`
+	PlayerCommandCatalog string `json:"playerCommandCatalog"`
 }
 
 type Status struct {
@@ -89,9 +95,10 @@ type Client struct {
 	GameAddress string
 	// Transport is the resolved transport toward this backend (contract v1.2,
 	// "Proxy transport selection"): mtls or plain.
-	Transport TransportMode
-	http      *http.Client
-	tlsConfig *tls.Config
+	Transport      TransportMode
+	http           *http.Client
+	tlsConfig      *tls.Config
+	commandCatalog string
 }
 
 func NewClient(cfg config.BackendConfig, certPath, keyPath, caPath string) (*Client, error) {
@@ -199,6 +206,9 @@ func (c *Client) Health(ctx context.Context) error {
 	if result.Status != "ready" || result.BackendID != c.ID {
 		return errors.New("backend is not ready or returned a mismatched backend ID")
 	}
+	if result.PlayerCommandCatalog != c.commandCatalog {
+		return errCommandCatalogMismatch
+	}
 	return nil
 }
 
@@ -219,6 +229,9 @@ func (c *Client) Rooms(ctx context.Context) (Snapshot, error) {
 
 func (c *Client) BindIdentity(ctx context.Context, sessionID, token string) error {
 	body := map[string]string{"token": token}
+	if c.commandCatalog != "" {
+		body["playerCommandCatalog"] = c.commandCatalog
+	}
 	return c.do(ctx, http.MethodPut, "/sessions/"+url.PathEscape(sessionID)+"/identity", body, nil, true)
 }
 

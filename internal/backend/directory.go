@@ -65,6 +65,9 @@ func NewDirectory(cfg config.Config) (*Directory, error) {
 		if err != nil {
 			return nil, fmt.Errorf("configure backend %s: %w", item.ID, err)
 		}
+		if cfg.CommandCutover {
+			client.commandCatalog = PlayerCatalogDigest
+		}
 		d.backends[item.ID] = &BackendState{Client: client, Config: item}
 	}
 	if d.backends[d.defaultID] == nil {
@@ -157,7 +160,7 @@ func recordHealthResult(state *BackendState, probeErr error, at time.Time) {
 	if probeErr != nil {
 		state.Failures++
 		state.Successes = 0
-		if state.Failures >= 3 {
+		if state.Failures >= 3 || errors.Is(probeErr, errCommandCatalogMismatch) {
 			state.Healthy = false
 		}
 		return
