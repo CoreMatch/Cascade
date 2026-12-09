@@ -284,11 +284,18 @@ func TestChatSignInRenewsExistingBinding(t *testing.T) {
 		case "/oauth/token":
 			fmt.Fprint(w, `{"access_token":"test","expires_in":3600}`)
 		case "/register":
+			var args map[string]string
+			if err := json.NewDecoder(r.Body).Decode(&args); err != nil ||
+				args["password"] != "test  secret" || args["email"] != "test@example.net" {
+				t.Error("claim did not preserve its password and email")
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
 			w.WriteHeader(http.StatusBadRequest)
 			fmt.Fprint(w, `{"success":false,"code":"captcha_invalid","message":"test-secret"}`)
 		case "/internal/verify-credentials":
 			var args map[string]string
-			if err := json.NewDecoder(r.Body).Decode(&args); err != nil || args["password"] != "test-secret" {
+			if err := json.NewDecoder(r.Body).Decode(&args); err != nil || args["password"] != "test  secret" {
 				w.WriteHeader(http.StatusUnauthorized)
 				return
 			}
@@ -357,16 +364,16 @@ func TestChatSignInRenewsExistingBinding(t *testing.T) {
 		}
 	}
 	chat("hello", registration)
-	chat("/claim test-secret test@example.net", "Complete the captcha on the registration page", registration)
+	chat("/claim test  secret test@example.net", "Complete the captcha on the registration page", registration)
 	chat("/login login-owner wrong-secret", "incorrect username or password", registration)
-	chat("/login login-empty test-secret", "service unavailable", registration)
-	chat("/cascade:login login-owner test-secret", "Authentication successful.")
+	chat("/login login-empty test  secret", "service unavailable", registration)
+	chat("/cascade:login login-owner test  secret", "Authentication successful.")
 	chat("/avalon:start")
 	expire()
 	chat("/help", registration)
-	chat("/login login-other test-secret", "service unavailable", registration)
+	chat("/login login-other test  secret", "service unavailable", registration)
 	chat("/rooms", registration)
-	chat("/login login-owner test-secret", "Authentication successful.")
+	chat("/login login-owner test  secret", "Authentication successful.")
 	chat(".start")
 	binding, err := db.GetBindingByGameUUID(gameID)
 	if err != nil || binding == nil || binding.CBH != 1 || binding.HAUserUUID != "owner-uuid" {

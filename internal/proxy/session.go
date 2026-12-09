@@ -228,22 +228,24 @@ func (s *session) restoreAuth() {
 	}
 }
 
-var playerCommands = map[string]func(*session, context.Context, []string){
+var playerCommands = map[string]func(*session, context.Context, string){
 	"login": (*session).commandLogin,
 	"claim": (*session).commandClaim,
-	"whoami": func(s *session, _ context.Context, args []string) {
-		if len(args) != 0 {
+	"whoami": func(s *session, _ context.Context, args string) {
+		if strings.TrimSpace(args) != "" {
 			s.replyCommandUsage("msg.usage.whoami")
 			return
 		}
 		s.commandWhoAmI()
 	},
-	"lang": func(s *session, _ context.Context, args []string) {
-		s.commandLang(args)
+	"lang": func(s *session, _ context.Context, args string) {
+		s.commandLang(strings.Fields(args))
 	},
-	"goto": (*session).commandGoto,
-	"rooms": func(s *session, ctx context.Context, args []string) {
-		if len(args) != 0 {
+	"goto": func(s *session, ctx context.Context, args string) {
+		s.commandGoto(ctx, strings.Fields(args))
+	},
+	"rooms": func(s *session, ctx context.Context, args string) {
+		if strings.TrimSpace(args) != "" {
 			s.replyCommandUsage("msg.usage.rooms")
 			return
 		}
@@ -298,7 +300,7 @@ func (s *session) handleAuthChat(ctx context.Context, body []byte) bool {
 	if rateLimit > 0 && !s.allowCommand(rateLimit) {
 		s.reply(i18n.T(s.locale, "msg.rate_limit"))
 	} else {
-		run(s, ctx, strings.Fields(command.Arguments))
+		run(s, ctx, command.Arguments)
 	}
 	if gated && accountCommand && !s.authenticated {
 		s.replySignInGuidance()
@@ -415,8 +417,10 @@ func (s *session) allowCommand(limit int) bool {
 	return true
 }
 
-func (s *session) commandLogin(ctx context.Context, args []string) {
-	if len(args) != 2 {
+func (s *session) commandLogin(ctx context.Context, args string) {
+	args = strings.TrimLeft(args, " \t")
+	separator := strings.IndexAny(args, " \t")
+	if separator < 1 || separator == len(args)-1 {
 		s.replyCommandUsage("msg.login_usage")
 		return
 	}
@@ -428,7 +432,8 @@ func (s *session) commandLogin(ctx context.Context, args []string) {
 		s.reply(i18n.T(s.locale, "msg.already_authenticated"))
 		return
 	}
-	user, err := s.server.auth.VerifyCredentials(args[0], args[1])
+	identifier, password := args[:separator], args[separator+1:]
+	user, err := s.server.auth.VerifyCredentials(identifier, password)
 	if err != nil {
 		s.reply(i18n.T(s.locale, "msg.auth_failed_service"))
 		return
@@ -464,8 +469,10 @@ func (s *session) commandLogin(ctx context.Context, args []string) {
 	s.maybeRouteToMatch(ctx)
 }
 
-func (s *session) commandClaim(ctx context.Context, args []string) {
-	if len(args) != 2 {
+func (s *session) commandClaim(ctx context.Context, args string) {
+	args = strings.TrimRight(args, " \t")
+	separator := strings.LastIndexAny(args, " \t")
+	if separator < 1 || strings.TrimSpace(args[:separator]) == "" {
 		s.replyCommandUsage("msg.claim_usage")
 		return
 	}
@@ -486,7 +493,7 @@ func (s *session) commandClaim(ctx context.Context, args []string) {
 		s.reply(i18n.T(s.locale, "msg.claim_already"))
 		return
 	}
-	password, email := args[0], args[1]
+	password, email := args[:separator], args[separator+1:]
 	if len(password) < 6 {
 		s.reply(i18n.T(s.locale, "msg.claim_pwd_too_short"))
 		return
