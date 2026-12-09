@@ -55,11 +55,11 @@ func TestTokenFailureBlocksAllDownstreamCalls(t *testing.T) {
 
 func TestVerifyCredentialsDistinguishesInvalidFromServiceErrors(t *testing.T) {
 	for _, test := range []struct {
-		name      string
-		status    int
-		body      string
-		wantUser  bool
-		wantErr   string
+		name     string
+		status   int
+		body     string
+		wantUser bool
+		wantErr  string
 	}{
 		{
 			name:     "401 means invalid credentials, not an error",
@@ -129,9 +129,26 @@ func TestRegisterSurfacesCoreRejections(t *testing.T) {
 		wantErr string
 	}{
 		{
-			name:   "200 succeeds",
+			name:   "200 accepts the legacy response",
 			status: http.StatusOK,
 			body:   `{"success":true,"uid":7,"uuid":"ha-7","message":"ok"}`,
+		},
+		{
+			name:   "200 reads the Armorial business response",
+			status: http.StatusOK,
+			body:   `{"success":true,"message":"Register successful","data":{"uid":7,"uuid":"ha-7"}}`,
+		},
+		{
+			name:    "200 without an identity fails closed",
+			status:  http.StatusOK,
+			body:    `{"success":true,"data":{"uid":7}}`,
+			wantErr: "missing the account identity",
+		},
+		{
+			name:    "200 with an application failure fails closed",
+			status:  http.StatusOK,
+			body:    `{"success":false,"message":"registration disabled","data":{"uid":7,"uuid":"ha-7"}}`,
+			wantErr: "registration disabled",
 		},
 		{
 			name:    "409 carries the core message",
@@ -171,7 +188,7 @@ func TestRegisterSurfacesCoreRejections(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Register: %v", err)
 			}
-			if result == nil || result.UUID != "ha-7" {
+			if result == nil || result.UID != 7 || result.UUID != "ha-7" {
 				t.Fatalf("result = %+v, want the ha-7 registration", result)
 			}
 		})

@@ -26,8 +26,8 @@ type Client struct {
 	serviceName  string
 	http         *http.Client
 
-	tokenMu    sync.Mutex
-	token      string
+	tokenMu     sync.Mutex
+	token       string
 	tokenExpiry time.Time
 
 	internalKeyMu sync.RWMutex
@@ -141,13 +141,27 @@ func (c *Client) Register(email, username, password string) (*RegisterResult, er
 	}
 	defer resp.Body.Close()
 
-	var result RegisterResult
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+	var response struct {
+		RegisterResult
+		Data *struct {
+			UID  int    `json:"uid"`
+			UUID string `json:"uuid"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&response); err != nil {
 		return nil, fmt.Errorf("decode response: %w", err)
 	}
 
-	if resp.StatusCode != http.StatusOK {
+	result := response.RegisterResult
+	if resp.StatusCode != http.StatusOK || !result.Success {
 		return &result, fmt.Errorf("register failed (status %d): %s", resp.StatusCode, result.Message)
+	}
+	if response.Data != nil {
+		result.UID = response.Data.UID
+		result.UUID = response.Data.UUID
+	}
+	if strings.TrimSpace(result.UUID) == "" {
+		return nil, fmt.Errorf("register response is missing the account identity")
 	}
 
 	return &result, nil
