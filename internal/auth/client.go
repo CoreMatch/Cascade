@@ -253,9 +253,19 @@ func (c *Client) FetchInternalKey() error {
 
 	var result struct {
 		InternalKey string `json:"internal_key"`
+		Success     *bool  `json:"success"`
+		Data        *struct {
+			InternalKey string `json:"internal_key"`
+		} `json:"data"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
 		return fmt.Errorf("decode response: %w", err)
+	}
+	if result.Data != nil {
+		result.InternalKey = result.Data.InternalKey
+	}
+	if (result.Success != nil && !*result.Success) || strings.TrimSpace(result.InternalKey) == "" {
+		return fmt.Errorf("auth-key response is missing a successful key")
 	}
 
 	c.internalKeyMu.Lock()

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -220,12 +221,14 @@ func TestFetchInternalKeyAndValidationFailClosed(t *testing.T) {
 		t.Fatal("validation succeeded after a failed key fetch")
 	}
 
+	var keyResponse atomic.Value
+	keyResponse.Store(`{"success":true,"message":"Internal key generated/updated","data":{"internal_key":"k-123"}}`)
 	ok := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/oauth/token" {
 			tokenOK(w)
 			return
 		}
-		_, _ = fmt.Fprint(w, `{"internal_key":"k-123"}`)
+		_, _ = fmt.Fprint(w, keyResponse.Load().(string))
 	}))
 	defer ok.Close()
 	client = newTestClient(ok.URL)
@@ -237,6 +240,13 @@ func TestFetchInternalKeyAndValidationFailClosed(t *testing.T) {
 	}
 	if client.ValidateInternalKey("k-999") || client.ValidateInternalKey("") {
 		t.Fatal("wrong or empty internal key accepted")
+	}
+	keyResponse.Store(`{"success":true,"data":{}}`)
+	if err := client.FetchInternalKey(); err == nil {
+		t.Fatal("missing key was accepted")
+	}
+	if !client.ValidateInternalKey("k-123") {
+		t.Fatal("missing key replaced the previous key")
 	}
 }
 
