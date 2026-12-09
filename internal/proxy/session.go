@@ -493,7 +493,22 @@ func (s *session) commandClaim(ctx context.Context, args []string) {
 	}
 	result, err := s.server.auth.Register(email, s.playerName, password)
 	if err != nil || result == nil || strings.TrimSpace(result.UUID) == "" {
-		s.reply(i18n.T(s.locale, "msg.auth_failed_service"))
+		key := "msg.auth_failed_service"
+		if result != nil {
+			switch result.Code {
+			case "captcha_invalid":
+				key = "msg.claim_captcha_required"
+			case "invalid_email":
+				key = "msg.claim_invalid_email"
+			case "username_too_short":
+				key = "msg.claim_short_name"
+			case "password_too_short":
+				key = "msg.claim_pwd_too_short"
+			case "email_already_registered", "username_already_taken":
+				key = "msg.claim_account_exists"
+			}
+		}
+		s.reply(i18n.T(s.locale, key))
 		return
 	}
 	if err := s.server.db.ClaimBinding(s.playerID, result.UUID); err != nil {

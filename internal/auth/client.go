@@ -107,6 +107,7 @@ type RegisterResult struct {
 	UID     int    `json:"uid"`
 	UUID    string `json:"uuid"`
 	Message string `json:"message"`
+	Code    string `json:"code"`
 }
 
 // Register calls POST /register on HA core to create a new user account.

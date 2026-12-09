@@ -21,15 +21,19 @@ var zhMessages = map[string]string{
 	"msg.login_usage":           "用法: /login <邮箱/用户名> <密码>",
 
 	// --- Armorial 账号认领 ---
-	"msg.claim_usage":         "用法: /claim <新密码> <邮箱>",
-	"msg.claim_already":       "你的账号已经被认领过了。",
-	"msg.claim_not_found":     "未找到你的账号记录。",
-	"msg.claim_pwd_too_short": "密码长度至少 6 位。",
-	"msg.claim_failed":        "认领失败: %s",
-	"msg.claim_bind_failed":   "绑定失败: %s",
-	"msg.claim_success":       "认领成功！你的游戏账号已关联到 Armorial 账号。",
-	"msg.claim_email":         "邮箱: %s",
-	"msg.claim_remember":      "请记住你的登录信息！",
+	"msg.claim_usage":            "用法: /claim <新密码> <邮箱>",
+	"msg.claim_already":          "你的账号已经被认领过了。",
+	"msg.claim_not_found":        "未找到你的账号记录。",
+	"msg.claim_pwd_too_short":    "密码长度至少 6 位。",
+	"msg.claim_captcha_required": "请在注册页面完成验证码，然后使用 /login 登录。",
+	"msg.claim_invalid_email":    "请在 /claim 中输入有效的邮箱地址。",
+	"msg.claim_short_name":       "注册时，游戏用户名至少需要 3 个字符。",
+	"msg.claim_account_exists":   "邮箱或用户名已被注册。已有账号请使用 /login 登录。",
+	"msg.claim_failed":           "认领失败: %s",
+	"msg.claim_bind_failed":      "绑定失败: %s",
+	"msg.claim_success":          "认领成功！你的游戏账号已关联到 Armorial 账号。",
+	"msg.claim_email":            "邮箱: %s",
+	"msg.claim_remember":         "请记住你的登录信息！",
 
 	// --- 认证状态 ---
 	"msg.whoami_authenticated": "状态: 已认证",

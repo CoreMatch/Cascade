@@ -283,6 +283,9 @@ func TestChatSignInRenewsExistingBinding(t *testing.T) {
 		switch r.URL.Path {
 		case "/oauth/token":
 			fmt.Fprint(w, `{"access_token":"test","expires_in":3600}`)
+		case "/register":
+			w.WriteHeader(http.StatusBadRequest)
+			fmt.Fprint(w, `{"success":false,"code":"captcha_invalid","message":"test-secret"}`)
 		case "/internal/verify-credentials":
 			var args map[string]string
 			if err := json.NewDecoder(r.Body).Decode(&args); err != nil || args["password"] != "test-secret" {
@@ -354,6 +357,7 @@ func TestChatSignInRenewsExistingBinding(t *testing.T) {
 		}
 	}
 	chat("hello", registration)
+	chat("/claim test-secret test@example.net", "Complete the captcha on the registration page", registration)
 	chat("/login login-owner wrong-secret", "incorrect username or password", registration)
 	chat("/login login-empty test-secret", "service unavailable", registration)
 	chat("/cascade:login login-owner test-secret", "Authentication successful.")

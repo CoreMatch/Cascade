@@ -24,15 +24,19 @@ var enMessages = map[string]string{
 	"msg.login_usage":           "Usage: /login <email/username> <password>",
 
 	// --- Armorial account claim ---
-	"msg.claim_usage":         "Usage: /claim <new password> <email>",
-	"msg.claim_already":       "Your account has already been claimed.",
-	"msg.claim_not_found":     "Your account record was not found.",
-	"msg.claim_pwd_too_short": "Password must be at least 6 characters.",
-	"msg.claim_failed":        "Claim failed: %s",
-	"msg.claim_bind_failed":   "Binding failed: %s",
-	"msg.claim_success":       "Claim successful! Your game account is now linked to an Armorial account.",
-	"msg.claim_email":         "Email: %s",
-	"msg.claim_remember":      "Please remember your login credentials!",
+	"msg.claim_usage":            "Usage: /claim <new password> <email>",
+	"msg.claim_already":          "Your account has already been claimed.",
+	"msg.claim_not_found":        "Your account record was not found.",
+	"msg.claim_pwd_too_short":    "Password must be at least 6 characters.",
+	"msg.claim_captcha_required": "Complete the captcha on the registration page, then sign in with /login.",
+	"msg.claim_invalid_email":    "Enter a valid email address in /claim.",
+	"msg.claim_short_name":       "Your game username must be at least 3 characters to register.",
+	"msg.claim_account_exists":   "The email address or username is already registered. Use /login for an existing account.",
+	"msg.claim_failed":           "Claim failed: %s",
+	"msg.claim_bind_failed":      "Binding failed: %s",
+	"msg.claim_success":          "Claim successful! Your game account is now linked to an Armorial account.",
+	"msg.claim_email":            "Email: %s",
+	"msg.claim_remember":         "Please remember your login credentials!",
 
 	// --- Auth status ---
 	"msg.whoami_authenticated": "Status: Authenticated",
