@@ -5,6 +5,9 @@ package i18n
 // rest of the pivot leftovers (knowledge entry 0001): rooms, lobby state,
 // and game protocol behavior belong to the backend.
 var enMessages = map[string]string{
+	"msg.command_help":     "Type /help to see available commands.",
+	"msg.usage.rooms":      "Usage: /rooms",
+	"msg.usage.whoami":     "Usage: /whoami",
 	"msg.battleroom_empty": "Start commands with / in chat. No other rooms are available. Use /rooms to check again.",
 	"msg.battleroom_rooms": "Start commands with / in chat. Available rooms: %s. Use /goto %s to join or /rooms to see all rooms.",
 	"msg.unknown_command":  "Unknown command. Type /help to see available commands.",

@@ -221,6 +221,8 @@ func TestChatSignInGate(t *testing.T) {
 		{"expired", "/start", true, false, []string{registration}},
 		{"active", "/avalon:start", true, true, nil},
 		{"unknown qualified Cascade command", "/cascade:missing", true, true, []string{"/help"}},
+		{"signed-in malformed command", "/avalon::start", true, true, []string{"/help"}},
+		{"signed-in invalid rooms arguments", "/rooms unwanted", true, true, []string{"Usage: /rooms Type /help"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			peer, proxy := net.Pipe()

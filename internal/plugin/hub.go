@@ -30,11 +30,12 @@ var (
 // 构造（New）之后语义不可变：插件列表固定，配置改动需重启生效
 // （v1 不做热加载）。Close 停止全部 worker 并等待退出。
 type Hub struct {
-	cfg     Config
-	proxy   ProxyInfo
-	logger  *log.Logger
-	plugins []*Plugin
-	client  *http.Client
+	commandMu sync.RWMutex
+	cfg       Config
+	proxy     ProxyInfo
+	logger    *log.Logger
+	plugins   []*Plugin
+	client    *http.Client
 
 	stopOnce sync.Once
 	stopCh   chan struct{}
@@ -224,12 +225,14 @@ func (p *Plugin) markUnready() {
 
 // applyManifest 协商成功：置 ready，丢弃版本不匹配的积压事件，唤醒 worker
 func (p *Plugin) applyManifest(m *Manifest, negotiated map[string]int, vetoDeclared map[string]bool) {
+	p.hub.commandMu.Lock()
 	p.mu.Lock()
 	p.ready = true
 	p.manifest = m
 	p.negotiated = negotiated
 	p.vetoDeclared = vetoDeclared
 	p.mu.Unlock()
+	p.hub.commandMu.Unlock()
 
 	if m.MaxConcurrency > 1 {
 		p.hub.logger.Printf("[plugin] WARN %s: maxConcurrency=%d is reserved, using 1 worker", p.entry.Name, m.MaxConcurrency)

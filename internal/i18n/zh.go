@@ -2,6 +2,9 @@ package i18n
 
 // zhMessages 与 enMessages 一一对应；键集合必须保持一致。
 var zhMessages = map[string]string{
+	"msg.command_help":     "输入 /help 查看可用命令。",
+	"msg.usage.rooms":      "用法：/rooms",
+	"msg.usage.whoami":     "用法：/whoami",
 	"msg.battleroom_empty": "聊天命令以 / 开头。当前没有其他可加入的房间，可用 /rooms 再查看。",
 	"msg.battleroom_rooms": "聊天命令以 / 开头。可加入的房间：%s。使用 /goto %s 加入，或用 /rooms 查看全部房间。",
 	"msg.unknown_command":  "未知命令。输入 /help 查看可用命令。",

@@ -217,7 +217,11 @@ func (s *session) restoreAuth() {
 var playerCommands = map[string]func(*session, context.Context, []string){
 	"login": (*session).commandLogin,
 	"claim": (*session).commandClaim,
-	"whoami": func(s *session, _ context.Context, _ []string) {
+	"whoami": func(s *session, _ context.Context, args []string) {
+		if len(args) != 0 {
+			s.replyCommandUsage("msg.usage.whoami")
+			return
+		}
 		s.commandWhoAmI()
 	},
 	"lang": func(s *session, _ context.Context, args []string) {
@@ -226,7 +230,11 @@ var playerCommands = map[string]func(*session, context.Context, []string){
 	"goto": func(s *session, _ context.Context, args []string) {
 		s.commandGoto(args)
 	},
-	"rooms": func(s *session, _ context.Context, _ []string) {
+	"rooms": func(s *session, _ context.Context, args []string) {
+		if len(args) != 0 {
+			s.replyCommandUsage("msg.usage.rooms")
+			return
+		}
 		s.commandRooms()
 	},
 }
@@ -238,8 +246,9 @@ func (s *session) handleAuthChat(ctx context.Context, body []byte) bool {
 		return gated
 	}
 
-	command, args, qualified := cascadeCommand(message)
-	accountCommand := command == "login" || command == "claim"
+	command, validCommand := plugin.ParsePlayerCommand(message)
+	localBuiltin := command.Source == "" || command.Source == "cascade"
+	accountCommand := localBuiltin && (command.Name == "login" || command.Name == "claim")
 	if gated {
 		if s.authenticated {
 			uuid, active := s.server.rdb.IsAuthenticated(s.playerID)
@@ -254,19 +263,30 @@ func (s *session) handleAuthChat(ctx context.Context, body []byte) bool {
 		}
 	}
 
-	run, ok := playerCommands[command]
-	if !ok {
-		if qualified {
-			s.reply(i18n.T(s.locale, "msg.unknown_command"))
+	if !strings.HasPrefix(message, "/") {
+		return false
+	}
+	if !validCommand {
+		s.reply(i18n.T(s.locale, "msg.unknown_command"))
+		return true
+	}
+	run, ok := playerCommands[command.Name]
+	if !localBuiltin || !ok {
+		if handled, reply := s.server.plugins.DispatchPlayerCommand(ctx, command, s.playerID, ""); handled {
+			s.reply(reply)
 			return true
 		}
-		return false
+		if command.Source == "" || command.Source == "avalon" || strings.HasPrefix(command.Source, "avalon.") {
+			return false
+		}
+		s.reply(i18n.T(s.locale, "msg.unknown_command"))
+		return true
 	}
 	rateLimit := s.server.cfg.ChatRateLimit
 	if rateLimit > 0 && !s.allowCommand(rateLimit) {
 		s.reply(i18n.T(s.locale, "msg.rate_limit"))
 	} else {
-		run(s, ctx, args)
+		run(s, ctx, strings.Fields(command.Arguments))
 	}
 	if gated && accountCommand && !s.authenticated {
 		s.replySignInGuidance()
@@ -274,26 +294,16 @@ func (s *session) handleAuthChat(ctx context.Context, body []byte) bool {
 	return true
 }
 
-func cascadeCommand(message string) (string, []string, bool) {
-	if !strings.HasPrefix(message, "/") {
-		return "", nil, false
-	}
-	token, arguments := message[1:], ""
-	if separator := strings.IndexAny(token, " \t"); separator >= 0 {
-		token, arguments = token[:separator], token[separator+1:]
-	}
-	for i := 0; i < len(token); i++ {
-		if token[i] >= 128 {
-			return "", nil, false
-		}
-	}
-	token = strings.ToLower(token)
-	token, qualified := strings.CutPrefix(token, "cascade:")
-	return token, strings.Fields(arguments), qualified
-}
-
 func (s *session) replySignInGuidance() {
 	s.reply(i18n.T(s.locale, "msg.chat_sign_in", s.server.cfg.ChatRegistrationURL))
+}
+
+func (s *session) replyCommandUsage(key string) {
+	usage := i18n.T(s.locale, key)
+	if s.authenticated {
+		usage += " " + i18n.T(s.locale, "msg.command_help")
+	}
+	s.reply(usage)
 }
 
 func (s *session) activateSignIn(uuid string) bool {
@@ -395,7 +405,7 @@ func (s *session) allowCommand(limit int) bool {
 
 func (s *session) commandLogin(ctx context.Context, args []string) {
 	if len(args) != 2 {
-		s.reply(i18n.T(s.locale, "msg.login_usage"))
+		s.replyCommandUsage("msg.login_usage")
 		return
 	}
 	if s.server.auth == nil {
@@ -432,7 +442,7 @@ func (s *session) commandLogin(ctx context.Context, args []string) {
 
 func (s *session) commandClaim(ctx context.Context, args []string) {
 	if len(args) != 2 {
-		s.reply(i18n.T(s.locale, "msg.claim_usage"))
+		s.replyCommandUsage("msg.claim_usage")
 		return
 	}
 	if s.server.auth == nil {
@@ -489,14 +499,14 @@ func (s *session) commandWhoAmI() {
 }
 
 func (s *session) commandLang(args []string) {
-	if len(args) == 0 {
-		s.reply(i18n.T(s.locale, "msg.usage.lang"))
+	if len(args) != 1 {
+		s.replyCommandUsage("msg.usage.lang")
 		return
 	}
 	switch strings.ToLower(args[0]) {
 	case "en", "zh":
 	default:
-		s.reply(i18n.T(s.locale, "msg.usage.lang"))
+		s.replyCommandUsage("msg.usage.lang")
 		return
 	}
 	locale := i18n.NormalizeLang(args[0])
@@ -512,7 +522,7 @@ func (s *session) commandLang(args []string) {
 // route. The new connection still goes through normal backend admission.
 func (s *session) commandGoto(args []string) {
 	if len(args) != 1 {
-		s.reply(i18n.T(s.locale, "msg.usage.goto"))
+		s.replyCommandUsage("msg.usage.goto")
 		return
 	}
 	host := strings.TrimSpace(s.server.cfg.PublicGameHost)

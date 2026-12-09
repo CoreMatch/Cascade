@@ -12,11 +12,13 @@ import (
 // Manifest 是插件的自我描述，由插件在 GET {base}/v1/manifest 提供
 // （形状与 Avalon avalon-plugin manifest 一致）
 type Manifest struct {
-	Schema   string                     `json:"schema"`
-	Protocol string                     `json:"protocol"`
-	ID       string                     `json:"id"`
-	Version  string                     `json:"version"`
-	Events   map[string]EventCapability `json:"events"`
+	CommandCapability *CommandCapability `json:"commandCapability,omitempty"`
+	commandNames      map[string]string
+	Schema            string                     `json:"schema"`
+	Protocol          string                     `json:"protocol"`
+	ID                string                     `json:"id"`
+	Version           string                     `json:"version"`
+	Events            map[string]EventCapability `json:"events"`
 	// TimeoutMs 插件自报处理预算；Cascade 用自己的上限取 min 封顶
 	TimeoutMs int `json:"timeoutMs"`
 	// MaxConcurrency 保留字段：实际恒为单 worker（保序），>1 按 1 处理
@@ -106,6 +108,9 @@ func (p *Plugin) fetchManifest(ctx context.Context) (map[string]int, map[string]
 		return nil, nil, nil, fmt.Errorf("manifest parse: %w", err)
 	}
 	if err := m.validate(); err != nil {
+		return nil, nil, nil, err
+	}
+	if err := m.negotiateCommands(p.entry.CommandPluginID); err != nil {
 		return nil, nil, nil, err
 	}
 
