@@ -83,3 +83,33 @@ func TestBackendHealthThresholdsAndRecovery(t *testing.T) {
 		t.Fatalf("backend did not recover after two successes: %+v", state)
 	}
 }
+
+func TestJumpRoomsRequireFreshAvailableExactRoutes(t *testing.T) {
+	now := time.Now()
+	state := func(id string, port int, rooms ...Room) *BackendState {
+		return &BackendState{
+			Config: config.BackendConfig{JumpPort: port}, Healthy: true, LastSnapshot: now,
+			Snapshot: Snapshot{BackendID: id, GeneratedAt: now, Rooms: rooms},
+		}
+	}
+	open := func(code string) Room { return Room{Code: code, MaxPlayers: 8} }
+	backends := map[string]*BackendState{
+		"current": state("current", 5201, open("CURRENT")),
+		"ready":   state("ready", 5202, open("READY")),
+		"stale":   state("stale", 5203, open("STALE")),
+		"full":    state("full", 5204, Room{Code: "FULL", MaxPlayers: 8, Players: 8}),
+		"multi":   state("multi", 5205, open("ONE"), open("TWO")),
+		"dup-1":   state("dup-1", 5206, open("dup")),
+		"dup-2":   state("dup-2", 5207, open("DUP")),
+		"down":    state("down", 5208, open("DOWN")),
+		"no-jump": state("no-jump", 0, open("NOJUMP")),
+		"running": state("running", 5209, Room{Code: "RUNNING", MaxPlayers: 8, InGame: true}),
+	}
+	backends["stale"].Snapshot.GeneratedAt = now.Add(-time.Minute)
+	backends["down"].Healthy = false
+	d := &Directory{backends: backends, snapshotEvery: 5 * time.Second}
+	got := d.JumpRooms("current")
+	if len(got) != 1 || got[0].Code != "READY" || got[0].Port != 5202 {
+		t.Fatalf("JumpRooms = %+v", got)
+	}
+}

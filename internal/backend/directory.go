@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -262,6 +263,47 @@ func (d *Directory) RouteInitial(code string) (*Client, error) {
 		return d.Default()
 	}
 	return d.RouteRoom(code)
+}
+
+// JumpRoom is a room whose backend's jump port targets that room alone.
+type JumpRoom struct {
+	Room
+	Port int
+}
+
+// JumpRooms returns the current, unambiguous rooms reachable by a backend jump
+// port. A backend-level listener cannot select a room on a multi-room backend.
+func (d *Directory) JumpRooms(currentBackendID string) []JumpRoom {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+
+	cutoff := time.Now().Add(-2 * d.snapshotEvery)
+	claims := make(map[string]int)
+	rooms := make([]JumpRoom, 0)
+	for id, state := range d.backends {
+		if state.LastSnapshot.Before(cutoff) || state.Snapshot.GeneratedAt.Before(cutoff) || state.Snapshot.BackendID != id {
+			continue
+		}
+		for _, room := range state.Snapshot.Rooms {
+			claims[strings.ToUpper(room.Code)]++
+		}
+		if id == currentBackendID || !state.Healthy || state.Config.JumpPort <= 0 || len(state.Snapshot.Rooms) != 1 {
+			continue
+		}
+		room := state.Snapshot.Rooms[0]
+		if room.Code == "" || room.InGame || room.MaxPlayers <= room.Players {
+			continue
+		}
+		room.Members = nil
+		rooms = append(rooms, JumpRoom{Room: room, Port: state.Config.JumpPort})
+	}
+	rooms = slices.DeleteFunc(rooms, func(room JumpRoom) bool {
+		return claims[strings.ToUpper(room.Code)] != 1
+	})
+	slices.SortFunc(rooms, func(a, b JumpRoom) int {
+		return strings.Compare(strings.ToUpper(a.Code), strings.ToUpper(b.Code))
+	})
+	return rooms
 }
 
 func (d *Directory) SnapshotRooms() []Room {

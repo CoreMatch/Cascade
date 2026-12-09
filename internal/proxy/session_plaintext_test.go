@@ -295,7 +295,7 @@ func startJumpBackend(t *testing.T, backendID, roomsJSON string) (string, string
 		_, _ = io.WriteString(w, `{"backendId":"`+backendID+`","status":"ready"}`)
 	})
 	controlMux.HandleFunc("/v1/rooms", func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = io.WriteString(w, `{"backendId":"`+backendID+`","generatedAt":"2026-11-08T00:00:00Z","rooms":`+roomsJSON+`}`)
+		_, _ = io.WriteString(w, `{"backendId":"`+backendID+`","generatedAt":"`+time.Now().UTC().Format(time.RFC3339Nano)+`","rooms":`+roomsJSON+`}`)
 	})
 	controlMux.HandleFunc("/v1/sessions/", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
@@ -459,10 +459,11 @@ func TestCommandGotoSendsReconnectToJumpPort(t *testing.T) {
 	clientPeer, clientProxy := net.Pipe()
 	defer clientPeer.Close()
 	sess := &session{
-		server:  server,
-		client:  clientProxy,
-		writeMu: &sync.Mutex{},
-		locale:  "en",
+		server:        server,
+		backendClient: &backend.Client{ID: "lobby"},
+		client:        clientProxy,
+		writeMu:       &sync.Mutex{},
+		locale:        "en",
 	}
 
 	// net.Pipe writes block until read, so run the command concurrently and
