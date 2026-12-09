@@ -2,6 +2,7 @@ package backend
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,30 @@ import (
 
 	"cascade/internal/config"
 )
+
+func TestRoomJoinEligibilitySendsSnapshotCreationTime(t *testing.T) {
+	createdAt := time.Date(2026, 12, 10, 12, 0, 0, 123, time.FixedZone("UTC+8", 8*60*60))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]string
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error("invalid eligibility request")
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if r.Method != http.MethodPost || r.URL.Path != "/v1/rooms/GW01/join-eligibility" ||
+			body["expectedRoomCreatedAt"] != createdAt.UTC().Format(time.RFC3339Nano) {
+			t.Errorf("incorrect eligibility request for %s %s: %v", r.Method, r.URL.Path, body)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		_, _ = fmt.Fprint(w, `{"eligible":true}`)
+	}))
+	defer server.Close()
+	client := &Client{ControlURL: server.URL, http: server.Client()}
+	if !client.RoomJoinEligible(context.Background(), Room{Code: "GW01", CreatedAt: createdAt}, "player", "Player") {
+		t.Fatal("current room was not eligible")
+	}
+}
 
 func TestNewClientRequiresHTTPSControlURL(t *testing.T) {
 	_, err := NewClient(config.BackendConfig{

@@ -259,12 +259,15 @@ func (c *Client) ConfirmBattleroom(ctx context.Context, sessionID, locale string
 }
 
 // RoomJoinEligible asks the exact room's backend for its current player policy.
-func (c *Client) RoomJoinEligible(ctx context.Context, code, playerID, playerName string) bool {
+func (c *Client) RoomJoinEligible(ctx context.Context, room Room, playerID, playerName string) bool {
 	body := map[string]string{"playerId": playerID, "playerName": playerName}
+	if !room.CreatedAt.IsZero() {
+		body["expectedRoomCreatedAt"] = room.CreatedAt.UTC().Format(time.RFC3339Nano)
+	}
 	var result struct {
 		Eligible bool `json:"eligible"`
 	}
-	err := c.do(ctx, http.MethodPost, "/rooms/"+url.PathEscape(code)+"/join-eligibility", body, &result, false)
+	err := c.do(ctx, http.MethodPost, "/rooms/"+url.PathEscape(room.Code)+"/join-eligibility", body, &result, false)
 	return err == nil && result.Eligible
 }
 

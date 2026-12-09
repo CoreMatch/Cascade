@@ -581,7 +581,7 @@ func (s *session) commandGoto(ctx context.Context, args []string) {
 			continue
 		}
 		probeCtx, cancel := context.WithTimeout(ctx, time.Second)
-		eligible := room.Backend.RoomJoinEligible(probeCtx, room.Code, s.playerID, s.playerName)
+		eligible := room.Backend.RoomJoinEligible(probeCtx, room.Room, s.playerID, s.playerName)
 		cancel()
 		if eligible && s.routeStillAvailable(room) {
 			s.reply(i18n.T(s.locale, "msg.goto_ok", room.Code))
@@ -605,13 +605,14 @@ func (s *session) roomRoutes() []backend.JumpRoom {
 }
 
 type roomRouteKey struct {
-	backend *backend.Client
-	code    string
-	port    int
+	backend   *backend.Client
+	code      string
+	port      int
+	createdAt time.Time
 }
 
 func routeKey(room backend.JumpRoom) roomRouteKey {
-	return roomRouteKey{backend: room.Backend, code: room.Code, port: room.Port}
+	return roomRouteKey{backend: room.Backend, code: room.Code, port: room.Port, createdAt: room.CreatedAt.UTC()}
 }
 
 func (s *session) routeStillAvailable(room backend.JumpRoom) bool {
@@ -634,7 +635,7 @@ func (s *session) availableRooms(ctx context.Context) []backend.JumpRoom {
 	var probes sync.WaitGroup
 	for i, route := range routes {
 		probes.Go(func() {
-			eligible[i] = route.Backend.RoomJoinEligible(ctx, route.Code, s.playerID, s.playerName)
+			eligible[i] = route.Backend.RoomJoinEligible(ctx, route.Room, s.playerID, s.playerName)
 		})
 	}
 	probes.Wait()
