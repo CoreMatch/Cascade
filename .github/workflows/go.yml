@@ -24,5 +24,13 @@ jobs:
     - name: Vet
       run: go vet ./...
 
+    - name: Checkout MC-Contract
+      uses: actions/checkout@v7
+      with:
+        repository: CoreMatch/MC-Contract
+        path: MC-Contract
+
     - name: Test
+      env:
+        PLAYER_COMMAND_CATALOG: ${{ github.workspace }}/MC-Contract/docs/dev/Cascade/Player-Command-Catalog.json
       run: go test ./...
