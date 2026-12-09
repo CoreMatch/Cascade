@@ -227,15 +227,13 @@ var playerCommands = map[string]func(*session, context.Context, []string){
 	"lang": func(s *session, _ context.Context, args []string) {
 		s.commandLang(args)
 	},
-	"goto": func(s *session, _ context.Context, args []string) {
-		s.commandGoto(args)
-	},
-	"rooms": func(s *session, _ context.Context, args []string) {
+	"goto": (*session).commandGoto,
+	"rooms": func(s *session, ctx context.Context, args []string) {
 		if len(args) != 0 {
 			s.replyCommandUsage("msg.usage.rooms")
 			return
 		}
-		s.commandRooms()
+		s.commandRooms(ctx)
 	},
 }
 
@@ -368,14 +366,14 @@ func (s *session) tryBattleroomGuidance(ctx context.Context, identity *guidanceI
 		return false
 	}
 	if ctx.Err() == nil {
-		s.reply(s.battleroomGuidance(identity.locale))
+		s.reply(s.battleroomGuidance(ctx, identity.locale))
 	}
 	return true
 }
 
-func (s *session) battleroomGuidance(locale string) string {
+func (s *session) battleroomGuidance(ctx context.Context, locale string) string {
 	const previewSize = 2
-	rooms := s.availableRooms()
+	rooms := s.availableRooms(ctx)
 	if len(rooms) == 0 {
 		return i18n.T(locale, "msg.battleroom_empty")
 	}
@@ -520,7 +518,7 @@ func (s *session) commandLang(args []string) {
 
 // commandGoto only reconnects clients to a jump port with a current exact-room
 // route. The new connection still goes through normal backend admission.
-func (s *session) commandGoto(args []string) {
+func (s *session) commandGoto(ctx context.Context, args []string) {
 	if len(args) != 1 {
 		s.replyCommandUsage("msg.usage.goto")
 		return
@@ -530,30 +528,86 @@ func (s *session) commandGoto(args []string) {
 		s.reply(i18n.T(s.locale, "msg.jump_disabled"))
 		return
 	}
-	for _, room := range s.availableRooms() {
+	for _, room := range s.roomRoutes() {
 		if !strings.EqualFold(room.Code, args[0]) {
 			continue
 		}
-		s.reply(i18n.T(s.locale, "msg.goto_ok", room.Code))
-		target := net.JoinHostPort(host, strconv.Itoa(room.Port))
-		s.server.logger.Printf("[proxy] session %s goto %s -> %s", s.sessionID, room.Code, target)
-		s.writeMu.Lock()
-		_ = protocol.WritePacket(s.client, protocol.EncodeReconnect(target))
-		s.writeMu.Unlock()
-		return
+		probeCtx, cancel := context.WithTimeout(ctx, time.Second)
+		eligible := room.Backend.RoomJoinEligible(probeCtx, room.Code, s.playerID, s.playerName)
+		cancel()
+		if eligible && s.routeStillAvailable(room) {
+			s.reply(i18n.T(s.locale, "msg.goto_ok", room.Code))
+			target := net.JoinHostPort(host, strconv.Itoa(room.Port))
+			s.server.logger.Printf("[proxy] session %s goto %s -> %s", s.sessionID, room.Code, target)
+			s.writeMu.Lock()
+			_ = protocol.WritePacket(s.client, protocol.EncodeReconnect(target))
+			s.writeMu.Unlock()
+			return
+		}
+		break
 	}
 	s.reply(i18n.T(s.locale, "msg.goto_not_found", args[0]))
 }
 
-func (s *session) availableRooms() []backend.JumpRoom {
+func (s *session) roomRoutes() []backend.JumpRoom {
 	if strings.TrimSpace(s.server.cfg.PublicGameHost) == "" {
 		return nil
 	}
 	return s.server.directory.JumpRooms(s.backendClient.ID)
 }
 
-func (s *session) commandRooms() {
-	rooms := s.availableRooms()
+type roomRouteKey struct {
+	backend *backend.Client
+	code    string
+	port    int
+}
+
+func routeKey(room backend.JumpRoom) roomRouteKey {
+	return roomRouteKey{backend: room.Backend, code: room.Code, port: room.Port}
+}
+
+func (s *session) routeStillAvailable(room backend.JumpRoom) bool {
+	for _, fresh := range s.roomRoutes() {
+		if routeKey(fresh) == routeKey(room) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *session) availableRooms(ctx context.Context) []backend.JumpRoom {
+	routes := s.roomRoutes()
+	if len(routes) == 0 {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	eligible := make([]bool, len(routes))
+	var probes sync.WaitGroup
+	for i, route := range routes {
+		probes.Go(func() {
+			eligible[i] = route.Backend.RoomJoinEligible(ctx, route.Code, s.playerID, s.playerName)
+		})
+	}
+	probes.Wait()
+
+	allowed := make(map[roomRouteKey]bool, len(routes))
+	for i, route := range routes {
+		if eligible[i] {
+			allowed[routeKey(route)] = true
+		}
+	}
+	var available []backend.JumpRoom
+	for _, current := range s.roomRoutes() {
+		if allowed[routeKey(current)] {
+			available = append(available, current)
+		}
+	}
+	return available
+}
+
+func (s *session) commandRooms(ctx context.Context) {
+	rooms := s.availableRooms(ctx)
 	if len(rooms) == 0 {
 		s.reply(i18n.T(s.locale, "msg.rooms_empty"))
 		return

@@ -297,6 +297,15 @@ func startJumpBackend(t *testing.T, backendID, roomsJSON string) (string, string
 	controlMux.HandleFunc("/v1/rooms", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, `{"backendId":"`+backendID+`","generatedAt":"`+time.Now().UTC().Format(time.RFC3339Nano)+`","rooms":`+roomsJSON+`}`)
 	})
+	controlMux.HandleFunc("POST /v1/rooms/{code}/join-eligibility", func(w http.ResponseWriter, r *http.Request) {
+		var player map[string]string
+		_ = json.NewDecoder(r.Body).Decode(&player)
+		if !strings.Contains(roomsJSON, `"code":"`+r.PathValue("code")+`"`) {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]bool{"eligible": player["playerId"] == "allowed"})
+	})
 	controlMux.HandleFunc("/v1/sessions/", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})
@@ -463,12 +472,38 @@ func TestCommandGotoSendsReconnectToJumpPort(t *testing.T) {
 		backendClient: &backend.Client{ID: "lobby"},
 		client:        clientProxy,
 		writeMu:       &sync.Mutex{},
+		playerID:      "allowed",
+		playerName:    "Player",
 		locale:        "en",
+	}
+
+	sess.playerID = "denied"
+	if rooms := sess.availableRooms(ctx); len(rooms) != 0 {
+		t.Fatalf("unavailable rooms exposed to denied player: %v", rooms)
+	}
+	_ = clientPeer.SetReadDeadline(time.Now().Add(3 * time.Second))
+	deniedDone := make(chan struct{})
+	go func() {
+		sess.commandGoto(ctx, []string{"GAME1"})
+		close(deniedDone)
+	}()
+	packet, err := protocol.ReadPacket(clientPeer)
+	if err != nil || packet.Type == protocol.TypeReconnectTo {
+		t.Fatalf("denied player received unexpected packet: %v (%v)", packet, err)
+	}
+	select {
+	case <-deniedDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("denied command attempted another write")
+	}
+	sess.playerID = "allowed"
+	if rooms := sess.availableRooms(ctx); len(rooms) != 1 || rooms[0].Code != "GAME1" {
+		t.Fatalf("eligible player did not see the room: %v", rooms)
 	}
 
 	// net.Pipe writes block until read, so run the command concurrently and
 	// drain the confirmation + reconnect packets below.
-	go sess.commandGoto([]string{"GAME1"})
+	go sess.commandGoto(ctx, []string{"GAME1"})
 
 	// commandGoto first replies with a chat confirmation, then the 178. Read
 	// until the reconnect packet arrives.

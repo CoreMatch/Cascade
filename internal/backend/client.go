@@ -229,6 +229,16 @@ func (c *Client) ConfirmBattleroom(ctx context.Context, sessionID, locale string
 	return status == http.StatusNoContent, err
 }
 
+// RoomJoinEligible asks the exact room's backend for its current player policy.
+func (c *Client) RoomJoinEligible(ctx context.Context, code, playerID, playerName string) bool {
+	body := map[string]string{"playerId": playerID, "playerName": playerName}
+	var result struct {
+		Eligible bool `json:"eligible"`
+	}
+	err := c.do(ctx, http.MethodPost, "/rooms/"+url.PathEscape(code)+"/join-eligibility", body, &result, false)
+	return err == nil && result.Eligible
+}
+
 func (c *Client) Request(ctx context.Context, method, path string, body any) (json.RawMessage, int, error) {
 	var raw json.RawMessage
 	retry := method == http.MethodGet || method == http.MethodPut || method == http.MethodDelete
