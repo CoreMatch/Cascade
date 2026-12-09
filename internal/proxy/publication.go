@@ -154,7 +154,10 @@ func (p *publication) run(ctx context.Context) {
 	defer func() {
 		withdrawCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
-		p.forEachRoom(func(room publicationRoom) { p.withdraw(withdrawCtx, room) })
+		p.forEachRoom(func(room publicationRoom) {
+			p.clearLease(room)
+			p.withdraw(withdrawCtx, room)
+		})
 	}()
 	ticker := time.NewTicker(publicationInterval)
 	defer ticker.Stop()
@@ -179,7 +182,19 @@ func (p *publication) forEachRoom(visit func(publicationRoom)) {
 func (p *publication) reconcile(ctx context.Context, room publicationRoom) {
 	route, ok := p.directory.PublishedRoom(room.BackendID, room.Code)
 	if !ok || !p.isListening(room, false) || route.MaxPlayers < 1 || route.Players < 0 {
+		p.clearLease(room)
 		p.withdraw(ctx, room)
+		return
+	}
+	p.mu.RLock()
+	previous, registered := p.leases[room.id]
+	p.mu.RUnlock()
+	if registered && !previous.RoomCreatedAt.Equal(route.CreatedAt) {
+		// Retain the retired instance until the adapter acknowledges revocation.
+		// active rejects this lease because its instance differs from the route.
+		if p.withdraw(ctx, room) {
+			p.clearLease(room)
+		}
 		return
 	}
 	request := publicationRequest{
@@ -224,11 +239,12 @@ func (p *publication) clearLease(room publicationRoom) {
 	p.mu.Unlock()
 }
 
-func (p *publication) withdraw(ctx context.Context, room publicationRoom) {
-	p.clearLease(room)
+func (p *publication) withdraw(ctx context.Context, room publicationRoom) bool {
 	if err := p.exchange(ctx, http.MethodDelete, room.id, nil, nil); err != nil {
 		p.logger.Printf("publication for room %s: withdrawal failed: %v", room.Code, err)
+		return false
 	}
+	return true
 }
 
 func (p *publication) exchange(ctx context.Context, method, id string, request, reply any) error {

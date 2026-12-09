@@ -83,6 +83,7 @@ func testPublication(t *testing.T, occupyLobbyPort bool) {
 
 	var requestsMu sync.Mutex
 	var request publicationRequest
+	var updates int
 	var withdrawn int
 	var registeredInstance time.Time
 	var adapterReady atomic.Bool
@@ -98,8 +99,13 @@ func testPublication(t *testing.T, occupyLobbyPort bool) {
 		switch r.Method {
 		case http.MethodDelete:
 			withdrawn++
+			if !adapterReady.Load() {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
 			w.WriteHeader(http.StatusNoContent)
 		case http.MethodPut:
+			updates++
 			request = publicationRequest{}
 			if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 				t.Error(err)
@@ -296,6 +302,20 @@ func testPublication(t *testing.T, occupyLobbyPort bool) {
 	current.Store(&recreated)
 	waitUntil(t, 3*time.Second, func() bool { return getListing().CreatedAt.Equal(recreated.CreatedAt) })
 	join(false, false)
+	requestsMu.Lock()
+	updatesBeforeReplacement, withdrawalsBeforeReplacement := updates, withdrawn
+	requestsMu.Unlock()
+	adapterReady.Store(false)
+	publisher.reconcile(ctx, entry)
+	join(false, false)
+	adapterReady.Store(true)
+	publisher.reconcile(ctx, entry)
+	requestsMu.Lock()
+	retriedWithdrawalBeforeRegistration := withdrawn == withdrawalsBeforeReplacement+2 && updates == updatesBeforeReplacement
+	requestsMu.Unlock()
+	if !retriedWithdrawalBeforeRegistration {
+		t.Fatal("publication must retry revocation before trying to register a replacement")
+	}
 	publisher.reconcile(ctx, entry)
 	if got := getListing(); got.DirectJoinCode != "" {
 		t.Fatalf("replacement room inherited the old code: %+v", got)
