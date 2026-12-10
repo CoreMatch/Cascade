@@ -302,6 +302,29 @@ func EncodeKick(reason string) Packet {
 	return w.Packet(TypeKick)
 }
 
+// EncodeInputPrompt generates the native Rusted Warfare input-dialog packet
+// used by the relay protocol. The vanilla client displays the prompt and
+// submits the field contents in TypeRelayServerTypeReply (118).
+func EncodeInputPrompt(message string) (Packet, error) {
+	w := NewWriter()
+	w.Byte(1)
+	w.Int32(5)
+	if err := w.String(message); err != nil {
+		return Packet{}, err
+	}
+	return w.Packet(TypeRelayServerType), nil
+}
+
+// DecodeInputPromptReply decodes the text returned by the game's native
+// input dialog. The first five bytes are relay protocol metadata.
+func DecodeInputPromptReply(body []byte) (string, error) {
+	r := NewReader(body)
+	if err := r.Skip(5); err != nil {
+		return "", err
+	}
+	return r.String()
+}
+
 // EncodeReconnect generates a PACKET_RECONNECT_TO (178) packet steering the
 // client to reconnect to the given "host:port". The body layout matches the
 // upstream fromRelayJumpsToAnotherServerInternalPacket exactly:

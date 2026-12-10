@@ -5,9 +5,13 @@ package protocol
 // entry 0004: byte passthrough), so they are not named here.
 const (
 	TypeRegisterPlayer = 110
-	TypeChatReceive    = 140
-	TypeChatBroadcast  = 141
-	TypeKick           = 150
+	// TypeRelayServerType asks the vanilla game client to open its native
+	// single-field input dialog. The client replies with type 118.
+	TypeRelayServerType      = 117
+	TypeRelayServerTypeReply = 118
+	TypeChatReceive          = 140
+	TypeChatBroadcast        = 141
+	TypeKick                 = 150
 
 	TypePreregisterReceive = 160
 	TypePreregister        = 161

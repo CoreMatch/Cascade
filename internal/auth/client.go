@@ -168,6 +168,52 @@ func (c *Client) Register(email, username, password string) (*RegisterResult, er
 	return &result, nil
 }
 
+// ClaimUser creates an Armorial account for a proxy-bound game identity.
+// Unlike anonymous WebUI registration, this service-to-service operation is
+// authorized by ops.users.claim and does not require a browser captcha.
+func (c *Client) ClaimUser(email, username, password string) (*RegisterResult, error) {
+	token, err := c.getToken()
+	if err != nil {
+		return nil, fmt.Errorf("get token: %w", err)
+	}
+	body := map[string]string{"email": email, "username": username, "password": password}
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(body); err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequest(http.MethodPost, c.baseURL+"/internal/claim-user", &buf)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("request failed: %w", err)
+	}
+	defer resp.Body.Close()
+	var response struct {
+		Success bool   `json:"success"`
+		Message string `json:"message"`
+		Code    string `json:"code"`
+		Data    struct {
+			UUID string `json:"uuid"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&response); err != nil {
+		return nil, fmt.Errorf("decode response: %w", err)
+	}
+	result := &RegisterResult{Success: response.Success, Message: response.Message, Code: response.Code, UUID: response.Data.UUID}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 || !response.Success {
+		return result, fmt.Errorf("claim failed (status %d): %s", resp.StatusCode, response.Message)
+	}
+	if strings.TrimSpace(result.UUID) == "" {
+		return nil, fmt.Errorf("claim response is missing the account identity")
+	}
+	return result, nil
+}
+
 // VerifyCredentials calls POST /internal/verify-credentials on HA core.
 // Returns the user info on success, nil on invalid credentials.
 func (c *Client) VerifyCredentials(identifier, password string) (*UserInfo, error) {

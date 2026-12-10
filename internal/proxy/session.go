@@ -40,6 +40,8 @@ type session struct {
 	bound                 atomic.Bool
 	guidanceIdentity      atomic.Pointer[guidanceIdentity]
 	admittedRoom          atomic.Pointer[string]
+	interactiveAuthStage  authPromptStage
+	interactiveAuthValue  string
 	// routeOnce guarantees the MCA assignment query runs at most once per
 	// session even though it can be triggered from two places (identity
 	// binding with restored auth, and a successful /login or /claim).
@@ -111,9 +113,15 @@ func (s *session) clientToBackend(ctx context.Context) error {
 			}
 			s.bound.Store(true)
 			s.emitPlayerRegistered()
+			if s.server.cfg.RequireChatSignIn && !s.authenticated {
+				s.beginInteractiveAuth()
+			}
 			s.maybeRouteToMatch(ctx)
 		} else if !s.bound.Load() {
 			return errors.New("client sent game data before identity binding")
+		}
+		if packet.Type == protocol.TypeRelayServerTypeReply && s.handleInteractiveAuth(ctx, packet.Body) {
+			continue
 		}
 		if packet.Type == protocol.TypeChatReceive && s.handleAuthChat(ctx, packet.Body) {
 			continue
@@ -444,13 +452,27 @@ func (s *session) commandLogin(ctx context.Context, args string) {
 		return
 	}
 	identifier, password := args[:separator], args[separator+1:]
+	s.loginCredentials(ctx, identifier, password)
+}
+
+func (s *session) loginCredentials(ctx context.Context, identifier, password string) {
+	if s.server.auth == nil {
+		s.reply(i18n.T(s.locale, "msg.ha_not_configured"))
+		return
+	}
+	if s.authenticated {
+		s.reply(i18n.T(s.locale, "msg.already_authenticated"))
+		return
+	}
 	user, err := s.server.auth.VerifyCredentials(identifier, password)
 	if err != nil {
 		s.reply(i18n.T(s.locale, "msg.auth_failed_service"))
+		s.beginInteractiveAuth()
 		return
 	}
 	if user == nil {
 		s.reply(i18n.T(s.locale, "msg.auth_failed_creds"))
+		s.beginInteractiveAuth()
 		return
 	}
 	if strings.TrimSpace(user.UUID) == "" {
@@ -509,7 +531,32 @@ func (s *session) commandClaim(ctx context.Context, args string) {
 		s.reply(i18n.T(s.locale, "msg.claim_pwd_too_short"))
 		return
 	}
-	result, err := s.server.auth.Register(email, s.playerName, password)
+	s.claimCredentials(ctx, email, password)
+}
+
+func (s *session) claimCredentials(ctx context.Context, email, password string) {
+	if s.server.auth == nil {
+		s.reply(i18n.T(s.locale, "msg.ha_not_configured"))
+		return
+	}
+	if s.server.db == nil {
+		s.reply(i18n.T(s.locale, "msg.claim_not_found"))
+		return
+	}
+	binding, err := s.server.db.GetBindingByGameUUID(s.playerID)
+	if err != nil || binding == nil {
+		s.reply(i18n.T(s.locale, "msg.claim_not_found"))
+		return
+	}
+	if binding.CBH == 1 {
+		s.reply(i18n.T(s.locale, "msg.claim_already"))
+		return
+	}
+	if len(password) < 6 {
+		s.reply(i18n.T(s.locale, "msg.claim_pwd_too_short"))
+		return
+	}
+	result, err := s.server.auth.ClaimUser(email, s.playerName, password)
 	if err != nil || result == nil || strings.TrimSpace(result.UUID) == "" {
 		key := "msg.auth_failed_service"
 		if result != nil {
@@ -522,11 +569,12 @@ func (s *session) commandClaim(ctx context.Context, args string) {
 				key = "msg.claim_short_name"
 			case "password_too_short":
 				key = "msg.claim_pwd_too_short"
-			case "email_already_registered", "username_already_taken":
+			case "email_already_registered", "username_already_taken", "username_already_bound":
 				key = "msg.claim_account_exists"
 			}
 		}
 		s.reply(i18n.T(s.locale, key))
+		s.beginInteractiveAuth()
 		return
 	}
 	if err := s.server.db.ClaimBinding(s.playerID, result.UUID); err != nil {
@@ -537,8 +585,136 @@ func (s *session) commandClaim(ctx context.Context, args string) {
 		return
 	}
 	s.reply(i18n.T(s.locale, "msg.claim_success"))
-	s.reply(i18n.T(s.locale, "msg.claim_remember"))
 	s.maybeRouteToMatch(ctx)
+}
+
+type authPromptStage uint8
+
+const (
+	authPromptIdle authPromptStage = iota
+	authPromptChoose
+	authPromptLoginPassword
+	authPromptClaimEmail
+	authPromptClaimPassword
+)
+
+func (s *session) beginInteractiveAuth() {
+	if s.authenticated || !s.server.cfg.RequireChatSignIn || s.server.auth == nil {
+		return
+	}
+	s.interactiveAuthStage = authPromptChoose
+	s.sendInteractivePrompt(s.authPromptMessage(authPromptChoose))
+}
+
+func (s *session) sendInteractivePrompt(message string) {
+	packet, err := protocol.EncodeInputPrompt(message)
+	if err != nil {
+		return
+	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	_ = protocol.WritePacket(s.client, packet)
+}
+
+func (s *session) handleInteractiveAuth(ctx context.Context, body []byte) bool {
+	if s.interactiveAuthStage == authPromptIdle {
+		return false
+	}
+	value, err := protocol.DecodeInputPromptReply(body)
+	if err != nil {
+		s.interactiveAuthStage = authPromptIdle
+		s.replySignInGuidance()
+		return true
+	}
+	if s.interactiveAuthStage != authPromptLoginPassword && s.interactiveAuthStage != authPromptClaimPassword {
+		value = strings.TrimSpace(value)
+	}
+	if strings.EqualFold(value, "cancel") {
+		s.interactiveAuthStage = authPromptIdle
+		s.interactiveAuthValue = ""
+		s.replySignInGuidance()
+		return true
+	}
+	if value == "" {
+		s.promptCurrentAuthStage()
+		return true
+	}
+	switch s.interactiveAuthStage {
+	case authPromptChoose:
+		if strings.EqualFold(value, "claim") {
+			s.interactiveAuthStage = authPromptClaimEmail
+			s.sendInteractivePrompt(s.authPromptMessage(authPromptClaimEmail))
+		} else {
+			s.interactiveAuthValue = value
+			s.interactiveAuthStage = authPromptLoginPassword
+			s.sendInteractivePrompt(s.authPromptMessage(authPromptLoginPassword))
+		}
+	case authPromptLoginPassword:
+		identifier, password := s.interactiveAuthValue, value
+		s.interactiveAuthValue = ""
+		s.interactiveAuthStage = authPromptIdle
+		if !s.allowInteractiveAuthAttempt() {
+			return true
+		}
+		s.loginCredentials(ctx, identifier, password)
+	case authPromptClaimEmail:
+		s.interactiveAuthValue = value
+		s.interactiveAuthStage = authPromptClaimPassword
+		s.sendInteractivePrompt(s.authPromptMessage(authPromptClaimPassword))
+	case authPromptClaimPassword:
+		email, password := s.interactiveAuthValue, value
+		s.interactiveAuthValue = ""
+		s.interactiveAuthStage = authPromptIdle
+		if !s.allowInteractiveAuthAttempt() {
+			return true
+		}
+		s.claimCredentials(ctx, email, password)
+	}
+	return true
+}
+
+func (s *session) promptCurrentAuthStage() {
+	message := s.authPromptMessage(s.interactiveAuthStage)
+	if message != "" {
+		s.sendInteractivePrompt(message)
+	}
+}
+
+func (s *session) allowInteractiveAuthAttempt() bool {
+	limit := s.server.cfg.ChatRateLimit
+	if limit <= 0 || s.allowCommand(limit) {
+		return true
+	}
+	s.reply(i18n.T(s.locale, "msg.rate_limit"))
+	s.beginInteractiveAuth()
+	return false
+}
+
+func (s *session) authPromptMessage(stage authPromptStage) string {
+	if s.locale == i18n.LangZH {
+		switch stage {
+		case authPromptChoose:
+			return "Armorial 登录：输入邮箱或用户名。输入 CLAIM 创建账号，输入 CANCEL 使用聊天命令。"
+		case authPromptLoginPassword:
+			return "请输入 Armorial 密码以登录。"
+		case authPromptClaimEmail:
+			return "创建 Armorial 账号：请输入邮箱地址。"
+		case authPromptClaimPassword:
+			return "创建 Armorial 账号：请输入新密码（至少 6 个字符）。"
+		}
+		return ""
+	}
+	switch stage {
+	case authPromptChoose:
+		return "Armorial sign in: enter your email or username. Type CLAIM to create an account, or CANCEL to use chat commands."
+	case authPromptLoginPassword:
+		return "Enter your Armorial password to sign in."
+	case authPromptClaimEmail:
+		return "Create Armorial account: enter your email address."
+	case authPromptClaimPassword:
+		return "Create Armorial account: enter a new password (at least 6 characters)."
+	}
+	return ""
 }
 
 func (s *session) commandWhoAmI() {

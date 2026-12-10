@@ -32,8 +32,9 @@ register_timeout_sec: 5
 read_timeout_sec: 90
 max_connections: 0               # 0 = 不限制
 chat_rate_limit: 5
-# Enable together with Redis and Armorial; use the public account registration page.
-# require_chat_sign_in: true
+# Enable together with Redis and Armorial; signed-out players get a native
+# in-game prompt for email/username login or account claim.
+# require_chat_sign_in: true # Armorial client needs ops.credentials.verify + ops.users.claim.
 # command_cutover: true # Require the matching slash-only Avalon catalog on every backend.
 # chat_registration_url: "https://auth.example.net/register"
 
