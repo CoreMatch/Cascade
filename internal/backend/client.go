@@ -255,10 +255,13 @@ func (c *Client) BindRoomIdentity(ctx context.Context, sessionID, token, expecte
 }
 
 // ConfirmBattleroom asks a compatible backend to queue its private guidance.
-func (c *Client) ConfirmBattleroom(ctx context.Context, sessionID, locale string) (bool, error) {
+func (c *Client) ConfirmBattleroom(ctx context.Context, sessionID, locale string) (confirmed bool, roomCode string, err error) {
 	body := map[string]string{"locale": locale}
-	status, err := c.doStatus(ctx, http.MethodPut, "/sessions/"+url.PathEscape(sessionID)+"/battleroom-guidance", body, nil, false)
-	return status == http.StatusNoContent, err
+	status, headers, err := c.doStatusWithHeaders(ctx, http.MethodPut, "/sessions/"+url.PathEscape(sessionID)+"/battleroom-guidance", body, nil, false)
+	if err != nil || status != http.StatusNoContent {
+		return false, "", err
+	}
+	return true, headers.Get("Cascade-Room-Code"), nil
 }
 
 // RoomJoinEligible asks the exact room's backend for its current player policy.
@@ -287,12 +290,17 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any, ret
 }
 
 func (c *Client) doStatus(ctx context.Context, method, path string, body, out any, retry bool) (int, error) {
+	status, _, err := c.doStatusWithHeaders(ctx, method, path, body, out, retry)
+	return status, err
+}
+
+func (c *Client) doStatusWithHeaders(ctx context.Context, method, path string, body, out any, retry bool) (int, http.Header, error) {
 	payload, err := json.Marshal(body)
 	if body == nil {
 		payload = nil
 	}
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	attempts := 1
 	if retry {
@@ -302,7 +310,7 @@ func (c *Client) doStatus(ctx context.Context, method, path string, body, out an
 	for attempt := 0; attempt < attempts; attempt++ {
 		req, err := http.NewRequestWithContext(ctx, method, c.ControlURL+"/v1"+path, bytes.NewReader(payload))
 		if err != nil {
-			return 0, err
+			return 0, nil, err
 		}
 		req.Header.Set("Accept", "application/json")
 		if body != nil {
@@ -326,14 +334,14 @@ func (c *Client) doStatus(ctx context.Context, method, path string, body, out an
 				if apiErr.Code == "" {
 					apiErr.Code = "BACKEND_ERROR"
 				}
-				return resp.StatusCode, &apiErr
+				return resp.StatusCode, nil, &apiErr
 			} else {
 				if out != nil && len(responseBody) != 0 {
 					if err := json.Unmarshal(responseBody, out); err != nil {
-						return resp.StatusCode, fmt.Errorf("decode backend response: %w", err)
+						return resp.StatusCode, nil, fmt.Errorf("decode backend response: %w", err)
 					}
 				}
-				return resp.StatusCode, nil
+				return resp.StatusCode, resp.Header, nil
 			}
 		}
 		if attempt+1 < attempts {
@@ -342,10 +350,10 @@ func (c *Client) doStatus(ctx context.Context, method, path string, body, out an
 			select {
 			case <-ctx.Done():
 				timer.Stop()
-				return 0, ctx.Err()
+				return 0, nil, ctx.Err()
 			case <-timer.C:
 			}
 		}
 	}
-	return 0, fmt.Errorf("backend request failed after %d attempt(s): %w", attempts, lastErr)
+	return 0, nil, fmt.Errorf("backend request failed after %d attempt(s): %w", attempts, lastErr)
 }

@@ -25,6 +25,7 @@ import (
 	"cascade/internal/backend"
 	"cascade/internal/config"
 	"cascade/internal/database"
+	"cascade/internal/plugin"
 	"cascade/internal/protocol"
 	"cascade/internal/redis"
 )
@@ -410,18 +411,49 @@ func TestBattleroomGuidanceWaitsForSignedInAndAdmitted(t *testing.T) {
 			var admitted atomic.Bool
 			admitted.Store(admissionFirst)
 			requests := make(chan struct{}, 4)
+			signer := newVetoFakePlugin("")
+			commands := make(chan string, 1)
 			control := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/v1/manifest":
+					signer.signWrite(w, http.StatusOK, []byte(`{"schema":"cascade-plugin/manifest","protocol":"cascade-plugin/v1","id":"room","version":"1","events":{},"commandCapability":{"version":1,"commands":[{"name":"inspect"}]}}`))
+					return
+				case "/v1/commands/execute":
+					var request struct {
+						RoomCode string `json:"roomCode"`
+					}
+					if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+						t.Error(err)
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
+					commands <- request.RoomCode
+					signer.signWrite(w, http.StatusOK, []byte(`{"status":"ok","reply":"Room checked."}`))
+					return
+				}
 				if r.Method != http.MethodPut || r.URL.Path != "/v1/sessions/test/battleroom-guidance" {
 					t.Errorf("unexpected guidance request: %s %s", r.Method, r.URL)
 				}
 				if admitted.Load() {
+					w.Header().Set("Cascade-Room-Code", "GW01")
 					w.WriteHeader(http.StatusNoContent)
 				} else {
+					w.Header().Set("Cascade-Room-Code", "PENDING")
 					w.WriteHeader(http.StatusAccepted)
 				}
 				requests <- struct{}{}
 			}))
 			defer control.Close()
+			plugins := plugin.NewConfig()
+			plugins.Entries = []plugin.Entry{{
+				Name: "room", BaseURL: control.URL, CommandPluginID: "room", Secrets: []string{vetoTestSecretHex},
+			}}
+			hub, err := plugin.New(plugins, plugin.ProxyInfo{ProxyID: "test", HostVersion: plugin.HostVersion}, log.New(os.Stderr, "", 0))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer hub.Close()
+			waitUntil(t, time.Second, func() bool { return hub.Status()[0].Ready })
 			target, err := backend.NewClient(config.BackendConfig{ID: "target", ControlURL: control.URL, TrustMode: "open"}, "", "", "")
 			if err != nil {
 				t.Fatal(err)
@@ -430,9 +462,11 @@ func TestBattleroomGuidanceWaitsForSignedInAndAdmitted(t *testing.T) {
 			defer player.Close()
 			defer proxy.Close()
 			sess := &session{
-				server: &Server{rdb: &fakeAuthCache{uuid: "account", ok: true}},
+				server: &Server{rdb: &fakeAuthCache{uuid: "account", ok: true}, plugins: hub},
 				client: proxy, writeMu: new(sync.Mutex), backendClient: target, sessionID: "test",
+				playerID: "player",
 			}
+			sess.server.cfg.RequireChatSignIn = true
 			sess.bound.Store(true)
 			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 			defer cancel()
@@ -460,6 +494,9 @@ func TestBattleroomGuidanceWaitsForSignedInAndAdmitted(t *testing.T) {
 				if _, err := protocol.ReadPacket(player); err == nil {
 					t.Fatal("guidance delivered before admission")
 				}
+				if room := sess.admittedRoom.Load(); room != nil {
+					t.Fatal("pending admission set a room for plugin commands")
+				}
 				admitted.Store(true)
 			}
 			_ = player.SetReadDeadline(time.Now().Add(3 * time.Second))
@@ -467,10 +504,30 @@ func TestBattleroomGuidanceWaitsForSignedInAndAdmitted(t *testing.T) {
 			if err != nil || !bytes.Contains(packet.Body, []byte("No other rooms")) {
 				t.Fatalf("battleroom guidance: packet=%v err=%v", packet, err)
 			}
+			if room := sess.admittedRoom.Load(); room == nil || *room != "GW01" {
+				t.Fatal("confirmed admission did not set the current room for plugin commands")
+			}
 			select {
 			case <-done:
 			case <-ctx.Done():
 				t.Fatal("guidance loop continued after a successful reply")
+			}
+			writer := protocol.NewWriter()
+			if err := writer.String("/cascade.room:inspect"); err != nil {
+				t.Fatal(err)
+			}
+			go sess.handleAuthChat(ctx, writer.Bytes())
+			packet, err = protocol.ReadPacket(player)
+			if err != nil || !bytes.Contains(packet.Body, []byte("Room checked.")) {
+				t.Fatalf("plugin command reply: packet=%v err=%v", packet, err)
+			}
+			select {
+			case roomCode := <-commands:
+				if roomCode != "GW01" {
+					t.Fatalf("plugin got room %q, want GW01", roomCode)
+				}
+			case <-ctx.Done():
+				t.Fatal("plugin command was never invoked")
 			}
 		})
 	}

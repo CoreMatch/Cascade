@@ -39,6 +39,7 @@ type session struct {
 	publicationIngress    *publicationIngress
 	bound                 atomic.Bool
 	guidanceIdentity      atomic.Pointer[guidanceIdentity]
+	admittedRoom          atomic.Pointer[string]
 	// routeOnce guarantees the MCA assignment query runs at most once per
 	// session even though it can be triggered from two places (identity
 	// binding with restored auth, and a successful /login or /claim).
@@ -289,7 +290,11 @@ func (s *session) handleAuthChat(ctx context.Context, body []byte) bool {
 	}
 	run, ok := playerCommands[command.Name]
 	if !localBuiltin || !ok {
-		if handled, reply := s.server.plugins.DispatchPlayerCommand(ctx, command, s.playerID, ""); handled {
+		roomCode := ""
+		if room := s.admittedRoom.Load(); room != nil {
+			roomCode = *room
+		}
+		if handled, reply := s.server.plugins.DispatchPlayerCommand(ctx, command, s.playerID, roomCode); handled {
 			s.reply(reply)
 			return true
 		}
@@ -374,7 +379,7 @@ func (s *session) tryBattleroomGuidance(ctx context.Context, identity *guidanceI
 	}
 	requestCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	confirmed, err := s.backendClient.ConfirmBattleroom(requestCtx, s.sessionID, identity.locale)
+	confirmed, roomCode, err := s.backendClient.ConfirmBattleroom(requestCtx, s.sessionID, identity.locale)
 	if err != nil {
 		var apiErr *backend.APIError
 		return errors.As(err, &apiErr) && (apiErr.Status == http.StatusNotFound ||
@@ -385,6 +390,9 @@ func (s *session) tryBattleroomGuidance(ctx context.Context, identity *guidanceI
 		return false
 	}
 	if ctx.Err() == nil {
+		if roomCode != "" {
+			s.admittedRoom.Store(&roomCode)
+		}
 		s.reply(s.battleroomGuidance(ctx, identity.locale))
 	}
 	return true
