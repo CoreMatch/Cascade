@@ -95,7 +95,13 @@ func (s *session) clientToBackend(ctx context.Context) error {
 		if deadline, ok := ctx.Deadline(); ok {
 			_ = s.client.SetReadDeadline(deadline)
 		} else if s.server.cfg.ReadTimeoutSec > 0 {
-			_ = s.client.SetReadDeadline(time.Now().Add(time.Duration(s.server.cfg.ReadTimeoutSec) * time.Second))
+			readTimeout := s.server.cfg.ReadTimeoutSec
+			// Avalon keeps relay input prompts alive for up to five minutes.
+			// Match that window while the native credential dialog is active.
+			if s.interactiveAuthStage != authPromptIdle && readTimeout < 300 {
+				readTimeout = 300
+			}
+			_ = s.client.SetReadDeadline(time.Now().Add(time.Duration(readTimeout) * time.Second))
 		}
 		packet, raw, err := protocol.ReadPacketRaw(s.client)
 		if err != nil {
