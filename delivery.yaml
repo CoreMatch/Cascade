@@ -1,0 +1,54 @@
+# Cascade 交付配置（grail ci）。
+# 本仓声明自身的构建配方与运行需求；生产拓扑、依赖顺序与退役意图见环境清单
+# ../../maintanance/Cupbearer/deploy/environments/production.yaml（路径按 HA 工作区
+# 的分组目录布局；单仓 CI 需把 CoreMatch/Cupbearer 检出到同一相对位置）。
+#
+# 目标位置取自本仓 deploy-manifest.yaml，是**计划值**：生产尚未部署本服务。
+# 项目索引记载生产经 overrides 切到守卫纳管，与清单的 Tinyvisor 通道不一致；
+# 首次实际部署前须以现场为准统一，届时本文件同步更新。
+# 令牌只从环境变量读取，秘密不进本文件（见 Grail README）。
+projects:
+  cascade:
+    repo: .
+    git_repo: CoreMatch/Cascade
+    service_id: cascade
+    grail_project: cascade
+    channel: ci
+    build:
+      check:
+        - go vet ./...
+        - go test ./...
+      build:
+        - 'CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o ./build/cascade ./cmd/cascade'
+      platforms: [linux-amd64]
+      artifacts:
+        - {resource: cascade, path: build/cascade, platform: linux-amd64}
+    # 后端指向 Avalon，属运行期依赖；跨服务顺序见环境清单。
+    depends_on: []
+    desired:
+      manager: tinyvisor
+      install_root: /www/wwwroot/casc
+      work_dir: ""
+      binary_name: cascade
+      # 进程归 Tinyvisor，没有面板项目；此名仅满足交付字段要求，取服务 ID。
+      panel_name: cascade
+      ports:
+        - {name: game, port: 5123}
+        - {name: http, port: 8080}
+      domains: []
+      health: {kind: http, target: /healthz, expect_status: 200}
+      config_refs: [config.yaml]
+    migrations: []
+    constraints:
+      baseline: ""
+      # 首次部署要新建会话与安装根，不只是换二进制：不可回滚，须人工恢复。
+      change_scope: [binary, topology]
+      required_capabilities: [read, create, modify, start, recover]
+      verification: ["health /healthz 200", "smoke edge-rooms-flow"]
+      approval_required: true
+environments:
+  production:
+    grail_base_url: http://www.lan:2780
+    cupbearer_base_url: http://www.lan:2700
+    env_manifest: ../../maintanance/Cupbearer/deploy/environments/production.yaml
+    platform: linux-amd64
