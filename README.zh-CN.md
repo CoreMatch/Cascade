@@ -22,6 +22,10 @@ Cascade 是使用 Rusted Warfare 原生协议的边缘反向代理。它为运�
 - [Avalon](https://github.com/CoreMatch/Avalon) — 兼容的铁锈战争服务端运行时
 - [Armorial Wiki](https://wiki.mcnb.dev/) — 生态部署与开发指南
 
+## 本地构建
+
+使用 [go.mod](go.mod) 指定的 Go 版本，在仓库根目录执行 `go build -o cascade ./cmd/cascade` 和 `go test ./...`。启动代理实例前参考 [config.example.yaml](config.example.yaml)准备本地配置，并保留数据库迁移文件。
+
 ## 使用边界
 
 Cascade 不是游戏服务端，不提供自动故障转移或房间重新分配，也尚未经过生产环境验证。

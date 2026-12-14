@@ -22,6 +22,10 @@ Cascade is an edge reverse proxy that speaks the native Rusted Warfare protocol.
 - [Avalon](https://github.com/CoreMatch/Avalon) — a compatible Rusted Warfare server runtime
 - [Armorial Wiki](https://wiki.mcnb.dev/) — ecosystem deployment and development guides
 
+## Build locally
+
+Use the Go version in [go.mod](go.mod). Run `go build -o cascade ./cmd/cascade` and `go test ./...` from the repository root. Before starting a proxy instance, prepare a local config from [config.example.yaml](config.example.yaml) and retain the migration files for its database.
+
 ## Limits
 
 Cascade is not a game server, does not provide automatic failover or room reassignment, and has not been proven in production.
