@@ -277,23 +277,25 @@ func TestChatSignInRenewsExistingBinding(t *testing.T) {
 	}
 	t.Cleanup(func() { db.Close() })
 	const gameID = "player"
-	if err := db.CreateProxyBinding(gameID, "Test Player"); err != nil {
+	const gameName = "TestPlayer"
+	if err := db.CreateProxyBinding(gameID, gameName); err != nil {
 		t.Fatal(err)
 	}
 	core := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/oauth/token":
 			fmt.Fprint(w, `{"access_token":"test","expires_in":3600}`)
-		case "/register":
+		case "/internal/claim-user":
 			var args map[string]string
-			if err := json.NewDecoder(r.Body).Decode(&args); err != nil ||
+			if err := json.NewDecoder(r.Body).Decode(&args); err != nil || r.Method != http.MethodPost ||
+				r.Header.Get("Authorization") != "Bearer test" || args["username"] != gameName ||
 				args["password"] != "test  secret" || args["email"] != "test@example.net" {
-				t.Error("claim did not preserve its password and email")
+				t.Error("claim did not send its expected authenticated request")
 				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
-			w.WriteHeader(http.StatusBadRequest)
-			fmt.Fprint(w, `{"success":false,"code":"captcha_invalid","message":"test-secret"}`)
+			w.WriteHeader(http.StatusConflict)
+			fmt.Fprint(w, `{"success":false,"code":"username_already_bound","message":"test-secret"}`)
 		case "/internal/verify-credentials":
 			var args map[string]string
 			if err := json.NewDecoder(r.Body).Decode(&args); err != nil || args["password"] != "test  secret" {
@@ -328,11 +330,12 @@ func TestChatSignInRenewsExistingBinding(t *testing.T) {
 		}
 	}
 	const registration = "https://account.example.net/register"
+	const signInPrompt = "Armorial sign in: enter your email or username."
 	server.cfg.RequireChatSignIn = true
 	server.cfg.ChatRegistrationURL = registration
 	peer, proxy := net.Pipe()
 	t.Cleanup(func() { peer.Close(); proxy.Close() })
-	sess := &session{client: proxy, server: server, writeMu: new(sync.Mutex), playerID: gameID}
+	sess := &session{client: proxy, server: server, writeMu: new(sync.Mutex), playerID: gameID, playerName: gameName}
 
 	chat := func(message string, replies ...string) {
 		t.Helper()
@@ -351,7 +354,11 @@ func TestChatSignInRenewsExistingBinding(t *testing.T) {
 				t.Fatal(err)
 			}
 			reply := string(packet.Body)
-			if !strings.Contains(reply, want) || strings.Contains(reply, "login-") || strings.Contains(reply, "secret") {
+			wantType := int32(protocol.TypeChatBroadcast)
+			if want == signInPrompt {
+				wantType = protocol.TypeRelayServerType
+			}
+			if packet.Type != wantType || !strings.Contains(reply, want) || strings.Contains(reply, "login-") || strings.Contains(reply, "secret") {
 				t.Fatalf("unexpected private reply: %q", reply)
 			}
 		}
@@ -365,8 +372,8 @@ func TestChatSignInRenewsExistingBinding(t *testing.T) {
 		}
 	}
 	chat("hello", registration)
-	chat("/claim test  secret test@example.net", "Complete the captcha on the registration page", registration)
-	chat("/login login-owner wrong-secret", "incorrect username or password", registration)
+	chat("/claim test  secret test@example.net", "The email address or username is already registered", signInPrompt, registration)
+	chat("/login login-owner wrong-secret", "incorrect username or password", signInPrompt, registration)
 	chat("/login login-empty test  secret", "service unavailable", registration)
 	chat("/cascade:login login-owner test  secret", "Authentication successful.")
 	chat("/avalon:start")
