@@ -80,10 +80,27 @@ facts:
   static_assets: ""
 
 baremetal:
+  # 受保护路径（契约 1.19.0 / 规格 §9 D4）：交付物替换前捕获为基线快照，相对
+  # 安装根 /www/wwwroot/casc。口径 = facts.config + facts.data_dirs（实测
+  # data 84K：cascade.db±shm/wal；迁移文件已内嵌二进制，无需外部目录）
+  # + Plugins.json（面板侧插件登记，123B，升级不得重置）。
+  # 不纳入：secrets/（proxy-ed25519-key.pem 私有密钥——快照载荷可经部署令牌
+  # 下载，不入基线，由人工独立备份）；staged-command-cutover/（编排器配对切换
+  # 留痕 before-paired-cutover-*，含 cascade-auth.yaml 凭据，属 Cupbearer 记账）；
+  # current/、releases/、incoming/、.cupbearer*（编排器自有布局与记账）。
+  protected_paths:
+    - config.yaml
+    - Plugins.json
+    - data
   process:
-    # 纳入编排体系：进程生命周期归 Tinyvisor（作者指令：游戏侧核心组件
-    # 长期不进编排体系说不过去）。
-    manager: tinyvisor
+    # 与生产一致（2026-12-14 第二段收口）：生产机没有 Tinyvisor 守护，进程归
+    # 宝塔面板管理，面板 Go 项目名 cascade（sites 表实测）。原声明 tinyvisor 与
+    # 生产 orchestration.overrides.cascade.manager=aapanel 不一致，此处以现场
+    # 生效口径为单一事实源；overrides 与本声明现已同值，可在下次重启后撤销。
+    # tinyvisor 子块保留为计划值（manager 改回 tinyvisor 时即生效），当前惰性。
+    manager: aapanel
+    panel:
+      project_name: cascade
     tinyvisor:
       restart_policy: unless-stopped
       auto_start: true
