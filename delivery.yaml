@@ -26,11 +26,11 @@ projects:
     # 后端指向 Avalon，属运行期依赖；跨服务顺序见环境清单。
     depends_on: []
     desired:
-      manager: tinyvisor
+      manager: aapanel
       install_root: /www/wwwroot/casc
       work_dir: ""
       binary_name: cascade
-      # 进程归 Tinyvisor，没有面板项目；此名仅满足交付字段要求，取服务 ID。
+      # 进程归宝塔面板（现场生效口径，2026-12-14 与清单统一）；面板 Go 项目名 cascade。
       panel_name: cascade
       ports:
         - {name: game, port: 5123}
