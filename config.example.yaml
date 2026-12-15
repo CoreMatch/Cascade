@@ -37,6 +37,8 @@ chat_rate_limit: 5
 # require_chat_sign_in: true # Armorial client needs ops.credentials.verify + ops.users.claim.
 # Takes effect with require_chat_sign_in on a lobby backend that delegates dialogs to Cascade.
 lobby_room_chooser: true
+# Enable once the default Avalon lobby has a hosted-room manager on this host.
+# hosted_rooms_enabled: true
 # command_cutover: true # Require the matching slash-only Avalon catalog on every backend.
 # chat_registration_url: "https://auth.example.net/register"
 

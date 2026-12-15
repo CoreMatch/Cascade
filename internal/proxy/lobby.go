@@ -57,6 +57,12 @@ func (s *session) handleLobbyReply(ctx context.Context, body []byte) {
 		return
 	}
 	code := strings.TrimSpace(value)
+	if s.server.hosted != nil && strings.EqualFold(code, "new") {
+		if !s.createHostedRoom(ctx) {
+			s.showLobbyRooms(ctx, false)
+		}
+		return
+	}
 	switch strings.ToLower(code) {
 	case "0":
 		return
@@ -64,6 +70,9 @@ func (s *session) handleLobbyReply(ctx context.Context, body []byte) {
 		s.lobbyPage++
 		s.showLobbyRooms(ctx, false)
 	default:
+		if s.server.hosted != nil && s.joinHostedRoom(ctx, code) {
+			return
+		}
 		for _, route := range s.roomRoutes() {
 			if !lobbyRoute(route) || !strings.EqualFold(route.Code, code) {
 				continue
@@ -110,6 +119,9 @@ func (s *session) showLobbyRooms(ctx context.Context, unavailable bool) {
 			listings = append(listings, fmt.Sprintf("%s  %s  %d/%d", room.Code, title, room.Players, room.MaxPlayers))
 		}
 	}
+	if s.server.hosted != nil {
+		listings = append(listings, s.server.hosted.publicListings(ctx)...)
+	}
 	first := s.lobbyPage * lobbyPageSize
 	if first >= len(listings) {
 		s.lobbyPage, first = 0, 0
@@ -119,6 +131,18 @@ func (s *session) showLobbyRooms(ctx context.Context, unavailable bool) {
 	var message []string
 	if unavailable {
 		message = append(message, i18n.T(s.locale, "lobby.room_unavailable"))
+	}
+	if s.server.hosted != nil {
+		if manager, err := s.server.DefaultBackend(); err == nil {
+			probeCtx, cancel := context.WithTimeout(ctx, time.Second)
+			capacity, err := manager.HostedCapacity(probeCtx)
+			cancel()
+			if err == nil && capacity > 0 {
+				message = append(message, i18n.T(s.locale, "hosted.new"))
+			} else if err == nil {
+				message = append(message, i18n.T(s.locale, "hosted.full"))
+			}
+		}
 	}
 	if len(listings) == 0 {
 		message = append(message, i18n.T(s.locale, "msg.rooms_empty"))

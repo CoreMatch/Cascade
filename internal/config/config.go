@@ -101,6 +101,7 @@ type Config struct {
 	MaxConnections           int
 	RequireChatSignIn        bool
 	LobbyRoomChooser         bool
+	HostedRoomsEnabled       bool
 	CommandCutover           bool
 	ChatRegistrationURL      string // Public account registration page
 	ChatRateLimit            int    // max messages per second per player
@@ -146,6 +147,7 @@ type fileConfig struct {
 	MaxConnections           int             `yaml:"max_connections"`
 	RequireChatSignIn        bool            `yaml:"require_chat_sign_in"`
 	LobbyRoomChooser         bool            `yaml:"lobby_room_chooser"`
+	HostedRoomsEnabled       bool            `yaml:"hosted_rooms_enabled"`
 	CommandCutover           bool            `yaml:"command_cutover"`
 	ChatRegistrationURL      string          `yaml:"chat_registration_url"`
 	ChatRateLimit            int             `yaml:"chat_rate_limit"`
@@ -309,6 +311,7 @@ func fileConfigToConfig(fc fileConfig) Config {
 		RoomSnapshotIntervalSec:  fc.RoomSnapshotIntervalSec,
 		PendingSessionTimeoutSec: fc.PendingSessionTimeoutSec,
 		MCA:                      fc.MCA,
+		HostedRoomsEnabled:       fc.HostedRoomsEnabled,
 		Publication:              fc.Publication,
 	}
 	// Apply defaults for zero-valued string fields

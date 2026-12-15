@@ -37,6 +37,7 @@ type session struct {
 	expectedRoom          string
 	expectedRoomCreatedAt time.Time
 	publicationIngress    *publicationIngress
+	hostedEntry           *hostedTicket
 	bound                 atomic.Bool
 	guidanceIdentity      atomic.Pointer[guidanceIdentity]
 	admittedRoom          atomic.Pointer[string]
@@ -70,9 +71,15 @@ func (s *session) run(ctx context.Context) {
 	defer healthTicker.Stop()
 	done := false
 	var firstErr error
+	var hostedClosing <-chan struct{}
+	if s.hostedEntry != nil {
+		hostedClosing = s.hostedEntry.room.done
+	}
 	for !done {
 		select {
 		case <-ctx.Done():
+			done = true
+		case <-hostedClosing:
 			done = true
 		case err := <-errs:
 			if firstErr == nil {
@@ -80,11 +87,14 @@ func (s *session) run(ctx context.Context) {
 			}
 			done = true
 		case <-healthTicker.C:
-			if !s.server.directory.BackendHealthy(s.backendClient.ID) {
+			if s.hostedEntry == nil && !s.server.directory.BackendHealthy(s.backendClient.ID) {
 				s.kick("Backend unavailable")
 				done = true
 			}
 		}
+	}
+	if s.hostedEntry != nil && s.bound.Load() && ctx.Err() == nil {
+		_ = s.writeHostedReconnect(s.server.hosted.lobbyAddress)
 	}
 	if firstErr != nil {
 		s.server.logger.Printf("[proxy] session %s (backend %s, player %s) ended: %v",
@@ -199,6 +209,9 @@ func (s *session) bindRegisteredPlayer(ctx context.Context, body []byte) error {
 		}
 	}
 	s.restoreAuth()
+	if entry := s.hostedEntry; entry != nil && (!s.authenticated || s.playerID != entry.playerID || s.haUserUUID != entry.accountID || entry.room.closed()) {
+		return errors.New("hosted entry does not match the signed-in player or room")
+	}
 	token, err := s.server.signer.Sign(s.backendClient.ID, s.sessionID, playerID, time.Now())
 	if err != nil {
 		return err
@@ -313,6 +326,10 @@ func (s *session) handleAuthChat(ctx context.Context, body []byte) bool {
 		s.reply(i18n.T(s.locale, "msg.unknown_command"))
 		return true
 	}
+	if localBuiltin && command.Name == "publish" && s.hostedEntry != nil {
+		s.publishHostedRoom(command.Arguments)
+		return true
+	}
 	run, ok := playerCommands[command.Name]
 	if !localBuiltin || !ok {
 		roomCode := ""
@@ -418,7 +435,11 @@ func (s *session) tryBattleroomGuidance(ctx context.Context, identity *guidanceI
 		if roomCode != "" {
 			s.admittedRoom.Store(&roomCode)
 		}
-		s.reply(s.battleroomGuidance(ctx, identity.locale))
+		if s.hostedEntry != nil {
+			s.confirmHostedAdmission(ctx, identity.locale)
+		} else {
+			s.reply(s.battleroomGuidance(ctx, identity.locale))
+		}
 	}
 	return true
 }

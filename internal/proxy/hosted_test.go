@@ -1,0 +1,95 @@
+package proxy
+
+import (
+	"context"
+	"encoding/json"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"cascade/internal/backend"
+	"cascade/internal/config"
+	"cascade/internal/protocol"
+)
+
+func TestHostedHandoffRequiresOneTimeTicketAndCreatorAdmission(t *testing.T) {
+	created := time.Now().UTC()
+	child := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(backend.Snapshot{BackendID: "generation", GeneratedAt: created, ExactRoomInstanceBinding: true, Rooms: []backend.Room{{Code: "generation", Title: "Room", MaxPlayers: 10, Players: 1, CreatedAt: created}}})
+	}))
+	defer child.Close()
+	managerServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodDelete || r.Method == http.MethodPut {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(backend.HostedReservation{ID: "generation", State: "ready", Room: &backend.HostedRoom{
+			BackendID: "generation", RoomCode: "generation", CreatedAt: created, GameAddress: "127.0.0.1:1234", ControlURL: child.URL,
+		}})
+	}))
+	defer managerServer.Close()
+	manager, err := backend.NewClient(config.BackendConfig{ID: "lobby", ControlURL: managerServer.URL, GameAddress: "127.0.0.1:1234", TrustMode: "ip"}, "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hosted, err := newHostedLobby(config.Config{GameListenAddr: ":5123", PublicGameHost: "cascade.example", RequireChatSignIn: true, LobbyRoomChooser: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := &Server{hosted: hosted}
+	ctx := context.Background()
+	creator := &session{server: server, playerID: "creator", haUserUUID: "account", lobbyRoomChooser: true, writeMu: new(sync.Mutex), locale: "en"}
+	room, err := creator.reserveHostedRoom(ctx, manager)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hosted.publicListings(ctx)) != 0 {
+		t.Fatal("a newly reserved room appeared in public listings")
+	}
+	guest := &session{server: server, playerID: "guest", haUserUUID: "guest-account", lobbyRoomChooser: true, writeMu: new(sync.Mutex), locale: "en"}
+	if guest.joinHostedRoom(ctx, room.code) {
+		t.Fatal("guest joined before creator admission")
+	}
+	peer, conn := net.Pipe()
+	t.Cleanup(func() { _ = peer.Close(); _ = conn.Close() })
+	_ = peer.SetDeadline(time.Now().Add(3 * time.Second))
+	creator.client = conn
+	redirected := make(chan bool, 1)
+	go func() { redirected <- creator.redirectToHosted(room, true) }()
+	jump, err := protocol.ReadPacket(peer)
+	if err != nil || jump.Type != protocol.TypeReconnectTo || !<-redirected {
+		t.Fatalf("creator did not receive hosted reconnect: %v", err)
+	}
+	var key string
+	hosted.mu.Lock()
+	for key = range hosted.tickets {
+		break
+	}
+	hosted.mu.Unlock()
+	if !strings.Contains(string(jump.Body), hostedSelectorPrefix+key) || strings.Contains(string(jump.Body), room.code) {
+		t.Fatal("hosted reconnect did not use an opaque selector")
+	}
+	creator.hostedEntry = hosted.useTicket(key)
+	if creator.hostedEntry == nil || creator.hostedEntry.playerID != "creator" || hosted.useTicket(key) != nil {
+		t.Fatal("creator ticket was missing, misbound or reusable")
+	}
+	for _, action := range []func(){func() { creator.confirmHostedAdmission(ctx, "en") }, func() { creator.publishHostedRoom("") }} {
+		done := make(chan struct{})
+		go func() { action(); close(done) }()
+		if message, err := protocol.ReadPacket(peer); err != nil || !strings.Contains(string(message.Body), room.code) {
+			t.Fatalf("missing room code in hosted room response: %v", err)
+		}
+		<-done
+	}
+	if listings := hosted.publicListings(ctx); len(listings) != 1 || !strings.Contains(listings[0], room.code) {
+		t.Fatalf("published room missing from directory: %v", listings)
+	}
+	hosted.closeRoom(room)
+	if listings := hosted.publicListings(ctx); len(listings) != 0 || !room.closed() || guest.joinHostedRoom(ctx, room.code) {
+		t.Fatal("closed hosted room is still available")
+	}
+}

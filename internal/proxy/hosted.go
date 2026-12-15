@@ -1,0 +1,298 @@
+package proxy
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"net"
+	"net/url"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"cascade/internal/backend"
+	"cascade/internal/config"
+	"cascade/internal/i18n"
+	"cascade/internal/protocol"
+)
+
+const hostedSelectorPrefix = "~hosted~"
+
+type hostedLobby struct {
+	mu           sync.Mutex
+	lobbyAddress string
+	rooms        map[string]*hostedRoom
+	tickets      map[string]*hostedTicket
+}
+
+type hostedRoom struct {
+	code    string
+	id      string
+	manager *backend.Client
+	client  *backend.Client
+	route   backend.HostedRoom
+	done    chan struct{}
+	active  bool
+	public  bool
+}
+
+type hostedTicket struct {
+	room      *hostedRoom
+	playerID  string
+	accountID string
+	creator   bool
+}
+
+func newHostedLobby(cfg config.Config) (*hostedLobby, error) {
+	_, port, err := net.SplitHostPort(cfg.GameListenAddr)
+	host := strings.TrimSpace(cfg.PublicGameHost)
+	if err != nil || host == "" || !cfg.RequireChatSignIn || !cfg.LobbyRoomChooser {
+		return nil, errors.New("hosted rooms require a public game address, chat sign-in and the lobby chooser")
+	}
+	return &hostedLobby{lobbyAddress: net.JoinHostPort(host, port), rooms: make(map[string]*hostedRoom), tickets: make(map[string]*hostedTicket)}, nil
+}
+
+func (r *hostedRoom) closed() bool {
+	select {
+	case <-r.done:
+		return true
+	default:
+		return false
+	}
+}
+
+func (h *hostedLobby) closeRoom(room *hostedRoom) {
+	h.mu.Lock()
+	if room.closed() {
+		h.mu.Unlock()
+		return
+	}
+	close(room.done)
+	delete(h.rooms, room.code)
+	h.mu.Unlock()
+	closeHostedReservation(room.manager, room.id)
+}
+
+func closeHostedReservation(client *backend.Client, id string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	_ = client.CloseHostedRoom(ctx, id)
+}
+
+func (h *hostedLobby) useTicket(key string) *hostedTicket {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	ticket := h.tickets[key]
+	delete(h.tickets, key)
+	if ticket != nil && !ticket.room.closed() {
+		return ticket
+	}
+	return nil
+}
+
+func (s *session) createHostedRoom(ctx context.Context) bool {
+	manager, err := s.server.DefaultBackend()
+	if err != nil || !s.claimEntry() {
+		return false
+	}
+	s.reply(i18n.T(s.locale, "hosted.starting"))
+	startupCtx, cancel := context.WithTimeout(ctx, 50*time.Second)
+	defer cancel()
+	room, err := s.reserveHostedRoom(startupCtx, manager)
+	if err == nil {
+		if uuid, active := s.server.rdb.IsAuthenticated(s.playerID); active && uuid == s.haUserUUID {
+			if s.redirectToHosted(room, true) {
+				return true
+			}
+		}
+		go s.server.hosted.closeRoom(room)
+	}
+	s.entryCommitted.Store(false)
+	s.reply(i18n.T(s.locale, "hosted.unavailable"))
+	return false
+}
+
+func (s *session) reserveHostedRoom(ctx context.Context, manager *backend.Client) (*hostedRoom, error) {
+	reservation, err := manager.ReserveHostedRoom(ctx, s.playerID, rand.Text())
+	if err != nil || reservation.ID == "" {
+		return nil, errors.New("hosted room reservation failed")
+	}
+	id := reservation.ID
+	retained := false
+	defer func() {
+		if !retained {
+			go closeHostedReservation(manager, id)
+		}
+	}()
+	ticker := time.NewTicker(250 * time.Millisecond)
+	defer ticker.Stop()
+	for reservation.State == "starting" {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-ticker.C:
+			reservation, err = manager.HostedReservation(ctx, id)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+	if reservation.State != "ready" || reservation.Room == nil || reservation.Room.BackendID != id || reservation.Room.CreatedAt.IsZero() {
+		return nil, errors.New("hosted room did not become ready")
+	}
+	route := *reservation.Room
+	control, err := url.Parse(route.ControlURL)
+	if err != nil || control.Scheme != "http" || control.User != nil || control.Path != "" || control.RawQuery != "" || control.Fragment != "" || !loopbackEndpoint(control.Host) || !loopbackEndpoint(route.GameAddress) {
+		return nil, errors.New("invalid hosted room endpoints")
+	}
+	client, err := backend.NewHostedClient(route, s.server.cfg.CommandCutover)
+	if err != nil {
+		return nil, err
+	}
+	h := s.server.hosted
+	room := &hostedRoom{id: id, manager: manager, client: client, route: route, done: make(chan struct{})}
+	h.mu.Lock()
+	for room.code == "" || h.rooms[room.code] != nil {
+		room.code = rand.Text()[:8]
+	}
+	h.rooms[room.code] = room
+	h.mu.Unlock()
+	retained = true
+	return room, nil
+}
+
+func loopbackEndpoint(address string) bool {
+	host, portText, err := net.SplitHostPort(address)
+	port, portErr := strconv.ParseUint(portText, 10, 16)
+	return err == nil && portErr == nil && host == "127.0.0.1" && port > 0
+}
+
+func (s *session) joinHostedRoom(ctx context.Context, code string) bool {
+	h := s.server.hosted
+	h.mu.Lock()
+	room := h.rooms[strings.ToUpper(code)]
+	eligible := room != nil && room.active
+	h.mu.Unlock()
+	if !eligible {
+		return false
+	}
+	probe, cancel := context.WithTimeout(ctx, time.Second)
+	_, eligible = room.joinable(probe)
+	cancel()
+	if !eligible || !s.claimEntry() {
+		return false
+	}
+	if s.redirectToHosted(room, false) {
+		return true
+	}
+	s.entryCommitted.Store(false)
+	return false
+}
+
+func (s *session) redirectToHosted(room *hostedRoom, creator bool) bool {
+	h := s.server.hosted
+	key := rand.Text()
+	h.mu.Lock()
+	if room.closed() {
+		h.mu.Unlock()
+		return false
+	}
+	h.tickets[key] = &hostedTicket{room: room, playerID: s.playerID, accountID: s.haUserUUID, creator: creator}
+	h.mu.Unlock()
+	time.AfterFunc(20*time.Second, func() {
+		if ticket := h.useTicket(key); ticket != nil && creator {
+			h.closeRoom(room)
+		}
+	})
+	if err := s.writeHostedReconnect(h.lobbyAddress + "/" + hostedSelectorPrefix + key); err != nil {
+		h.useTicket(key)
+		return false
+	}
+	return true
+}
+
+func (s *session) writeHostedReconnect(address string) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	_ = s.client.SetWriteDeadline(time.Now().Add(time.Second))
+	defer s.client.SetWriteDeadline(time.Time{})
+	return protocol.WritePacket(s.client, protocol.EncodeReconnect(address))
+}
+
+func (s *session) confirmHostedAdmission(ctx context.Context, locale string) {
+	entry := s.hostedEntry
+	if !entry.creator {
+		return
+	}
+	room := entry.room
+	if err := room.manager.ActivateHostedRoom(ctx, room.id, entry.playerID); err != nil {
+		go s.server.hosted.closeRoom(room)
+		return
+	}
+	h := s.server.hosted
+	h.mu.Lock()
+	if !room.closed() {
+		room.active = true
+	}
+	h.mu.Unlock()
+	s.reply(i18n.T(locale, "hosted.invitation", room.code))
+}
+
+func (s *session) publishHostedRoom(args string) {
+	entry := s.hostedEntry
+	h := s.server.hosted
+	h.mu.Lock()
+	allowed := strings.TrimSpace(args) == "" && entry.creator && entry.room.active && !entry.room.closed()
+	if allowed {
+		entry.room.public = true
+	}
+	h.mu.Unlock()
+	if allowed {
+		s.reply(i18n.T(s.locale, "hosted.listed", entry.room.code))
+	} else {
+		s.reply(i18n.T(s.locale, "hosted.publish_denied"))
+	}
+}
+
+func (h *hostedLobby) publicListings(ctx context.Context) []string {
+	h.mu.Lock()
+	var rooms []*hostedRoom
+	for _, room := range h.rooms {
+		if room.active && room.public {
+			rooms = append(rooms, room)
+		}
+	}
+	h.mu.Unlock()
+	probe, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	var wg sync.WaitGroup
+	formatted := make([]string, len(rooms))
+	for i, room := range rooms {
+		wg.Go(func() {
+			if status, ok := room.joinable(probe); ok {
+				formatted[i] = fmt.Sprintf("%s  %s  %d/%d", room.code, status.Title, status.Players, status.MaxPlayers)
+			}
+		})
+	}
+	wg.Wait()
+	var listings []string
+	for _, listing := range formatted {
+		if listing != "" {
+			listings = append(listings, listing)
+		}
+	}
+	sort.Strings(listings)
+	return listings
+}
+
+func (r *hostedRoom) joinable(ctx context.Context) (backend.Room, bool) {
+	snapshot, err := r.client.Rooms(ctx)
+	if err != nil || !snapshot.ExactRoomInstanceBinding || len(snapshot.Rooms) != 1 || r.closed() {
+		return backend.Room{}, false
+	}
+	room := snapshot.Rooms[0]
+	return room, room.Code == r.route.RoomCode && room.CreatedAt.Equal(r.route.CreatedAt) && !room.InGame && room.Players < room.MaxPlayers
+}

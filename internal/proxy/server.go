@@ -45,6 +45,7 @@ type Server struct {
 	// hub that does nothing (zero regression).
 	plugins     *plugin.Hub
 	publication *publication
+	hosted      *hostedLobby
 	connections atomic.Int32
 }
 
@@ -71,6 +72,12 @@ func NewServer(cfg config.Config, logger *log.Logger, db database.Store, rdb *re
 	}
 	if err := server.validate(); err != nil {
 		return nil, err
+	}
+	if cfg.HostedRoomsEnabled {
+		server.hosted, err = newHostedLobby(cfg)
+		if err != nil {
+			return nil, err
+		}
 	}
 	server.publication, err = newPublication(cfg, directory, logger)
 	if err != nil {
@@ -288,6 +295,7 @@ func (s *Server) handleRoutedConnection(ctx context.Context, clientConn net.Conn
 	var expectedRoom string
 	var lobbyRoomChooser bool
 	var expectedRoomCreatedAt time.Time
+	var hostedEntry *hostedTicket
 	if ingress != nil {
 		route, _, ok := s.publication.active(ingress.room, ingress.lobby)
 		if !ok {
@@ -337,11 +345,29 @@ func (s *Server) handleRoutedConnection(ctx context.Context, clientConn net.Conn
 			s.sendKick(clientConn, "This room entry is unavailable")
 			return
 		}
-		lobbyRoomChooser = s.cfg.RequireChatSignIn && s.cfg.LobbyRoomChooser && strings.TrimSpace(info.Query) == ""
-		upstream, err = s.directory.RouteInitial(info.Query)
-		if err != nil {
-			s.sendKick(clientConn, "No available backend")
-			return
+		if strings.HasPrefix(info.Query, hostedSelectorPrefix) {
+			if s.hosted != nil {
+				hostedEntry = s.hosted.useTicket(strings.TrimPrefix(info.Query, hostedSelectorPrefix))
+			}
+			if hostedEntry == nil {
+				s.sendKick(clientConn, "This room entry is unavailable")
+				return
+			}
+			if hostedEntry.creator {
+				defer s.hosted.closeRoom(hostedEntry.room)
+			}
+			upstream, expectedRoom, expectedRoomCreatedAt = hostedEntry.room.client, hostedEntry.room.route.RoomCode, hostedEntry.room.route.CreatedAt
+			first, err = protocol.WithPreregisterQuery(first, expectedRoom)
+			if err != nil {
+				return
+			}
+		} else {
+			lobbyRoomChooser = s.cfg.RequireChatSignIn && s.cfg.LobbyRoomChooser && strings.TrimSpace(info.Query) == ""
+			upstream, err = s.directory.RouteInitial(info.Query)
+			if err != nil {
+				s.sendKick(clientConn, "No available backend")
+				return
+			}
 		}
 	}
 	sessionID, err := backend.NewSessionID()
@@ -368,6 +394,7 @@ func (s *Server) handleRoutedConnection(ctx context.Context, clientConn net.Conn
 		server: s, client: clientConn, backend: backendConn,
 		backendClient: upstream, sessionID: sessionID, expectedRoom: expectedRoom, expectedRoomCreatedAt: expectedRoomCreatedAt, publicationIngress: ingress,
 		writeMu: &sync.Mutex{}, lobbyRoomChooser: lobbyRoomChooser,
+		hostedEntry: hostedEntry,
 	}
 	sess.run(ctx)
 }
