@@ -1,5 +1,7 @@
 # Runtime configuration and data (created on first start)
 config.yaml
+config.yaml.bak.*
+.cascade-config-*
 data/
 
 # Build output

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"log"
 	"os"
 	"strconv"
@@ -11,7 +12,7 @@ import (
 )
 
 const (
-	configVersion  = 2
+	configVersion  = 3
 	configFilePath = "config.yaml"
 )
 
@@ -164,11 +165,14 @@ type fileConfig struct {
 }
 
 // Load reads config.yaml (creating/migrating as needed), then overlays env vars.
-func Load() Config {
-	fc := loadOrCreateFile()
+func Load() (Config, error) {
+	fc, err := loadOrCreateFile()
+	if err != nil {
+		return Config{}, err
+	}
 	cfg := fileConfigToConfig(fc)
 	applyEnvOverrides(&cfg)
-	return cfg
+	return cfg, nil
 }
 
 // loadOrCreateFile reads the config file, migrating if version is outdated,
@@ -176,44 +180,54 @@ func Load() Config {
 // working directory takes precedence, then one next to the executable, so a
 // standalone binary started from a foreign cwd still finds its config. A
 // brand-new file is always created in the working directory.
-func loadOrCreateFile() fileConfig {
+func loadOrCreateFile() (fileConfig, error) {
 	configPath, found := paths.FirstExisting(configFilePath)
 	if !found {
 		configPath = configFilePath
 	}
+	return loadConfigFile(configPath)
+}
+
+func loadConfigFile(configPath string) (fileConfig, error) {
 	data, err := os.ReadFile(configPath)
 	if err != nil {
 		if os.IsNotExist(err) {
 			log.Printf("[config] %s not found, creating with defaults (version %d)", configPath, configVersion)
 			fc := defaultFileConfig()
 			saveToFile(configPath, fc)
-			return fc
+			return fc, nil
 		}
 		log.Printf("[config] failed to read %s: %v, using defaults", configPath, err)
-		return defaultFileConfig()
+		return defaultFileConfig(), nil
 	}
 
 	var fc fileConfig
 	if err := yaml.Unmarshal(data, &fc); err != nil {
 		log.Printf("[config] failed to parse %s: %v, using defaults", configPath, err)
-		return defaultFileConfig()
+		return defaultFileConfig(), nil
 	}
 
 	if fc.Version < configVersion {
 		log.Printf("[config] migrating %s from version %d to %d", configPath, fc.Version, configVersion)
-		data = migrateConfig(fc.Version, data)
-		if err := yaml.Unmarshal(data, &fc); err != nil {
-			log.Printf("[config] failed to parse migrated config %s: %v, using defaults", configPath, err)
-			return defaultFileConfig()
+		migrated, err := migrateConfig(fc.Version, data)
+		if err != nil {
+			return fileConfig{}, fmt.Errorf("migrate %s: %w", configPath, err)
 		}
-		saveToFile(configPath, fc)
+		var updated fileConfig
+		if err := yaml.Unmarshal(migrated, &updated); err != nil {
+			return fileConfig{}, fmt.Errorf("parse migrated config %s: %w", configPath, err)
+		}
+		if err := replaceMigratedConfig(configPath, fc.Version, data, migrated); err != nil {
+			return fileConfig{}, fmt.Errorf("persist migrated config %s: %w", configPath, err)
+		}
+		fc = updated
 	} else if fc.Version > configVersion {
 		log.Printf("[config] %s has version %d, but expected <= %d; using defaults",
 			configPath, fc.Version, configVersion)
-		return defaultFileConfig()
+		return defaultFileConfig(), nil
 	}
 
-	return fc
+	return fc, nil
 }
 
 // defaultFileConfig returns a fileConfig populated with defaults at the current version.
@@ -249,66 +263,6 @@ func saveToFile(path string, fc fileConfig) {
 	}
 	if err := os.WriteFile(path, data, 0644); err != nil {
 		log.Printf("[config] failed to write %s: %v", path, err)
-	}
-}
-
-// migrateConfig upgrades config data from oldVersion to the next version.
-// Add new cases as versions are incremented.
-func migrateConfig(oldVersion int, data []byte) []byte {
-	switch oldVersion {
-	case 0:
-		log.Printf("[config] migrating from v0 to v2")
-		var m map[string]any
-		if err := yaml.Unmarshal(data, &m); err != nil {
-			log.Printf("[config] migration unmarshal error: %v", err)
-			return data
-		}
-		m["version"] = 2
-		if _, ok := m["register_timeout_sec"]; !ok {
-			m["register_timeout_sec"] = 5
-		}
-		m["backends"] = []any{}
-		m["health_interval_sec"] = 5
-		m["room_snapshot_interval_sec"] = 5
-		m["pending_session_timeout_sec"] = 5
-		m["proxy_issuer"] = "cascade"
-		out, err := yaml.Marshal(m)
-		if err != nil {
-			log.Printf("[config] migration marshal error: %v", err)
-			return data
-		}
-		return out
-	case 1:
-		var m map[string]any
-		if err := yaml.Unmarshal(data, &m); err != nil {
-			log.Printf("[config] migration unmarshal error: %v", err)
-			return data
-		}
-		m["version"] = 2
-		if _, ok := m["backends"]; !ok {
-			m["backends"] = []any{}
-		}
-		if _, ok := m["health_interval_sec"]; !ok {
-			m["health_interval_sec"] = 5
-		}
-		if _, ok := m["room_snapshot_interval_sec"]; !ok {
-			m["room_snapshot_interval_sec"] = 5
-		}
-		if _, ok := m["pending_session_timeout_sec"]; !ok {
-			m["pending_session_timeout_sec"] = 5
-		}
-		if _, ok := m["proxy_issuer"]; !ok {
-			m["proxy_issuer"] = "cascade"
-		}
-		out, err := yaml.Marshal(m)
-		if err != nil {
-			log.Printf("[config] migration marshal error: %v", err)
-			return data
-		}
-		return out
-	default:
-		log.Printf("[config] unsupported migration from version %d", oldVersion)
-		return data
 	}
 }
 

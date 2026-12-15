@@ -71,12 +71,12 @@ facts:
     - ./data
   config:
     # main.go config.Load()：cwd 下 config.yaml，不存在时自动生成默认
-    # （不含后端）；配置 schema version: 2（internal/config/config.go
+    # （不含后端）；配置 schema version: 3（internal/config/config.go
     # configVersion）。组合形态要求：backends 指向 Avalon
     # （control_url http://127.0.0.1:5125、game_address 127.0.0.1:5124），
     # default_backend_id 与 Avalon cascadeBackendId 一致。
     - path: config.yaml
-      template_version: "2"
+      template_version: "3"
   static_assets: ""
 
 baremetal:

@@ -1,21 +1,26 @@
 package config
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/goccy/go-yaml"
 )
 
-func TestMigrateV1ToV2PreservesExistingSettings(t *testing.T) {
+func TestMigrateV1ToCurrentPreservesExistingSettings(t *testing.T) {
 	input := []byte("version: 1\ngame_listen_addr: ':6000'\ndb_path: data/players.db\nmax_connections: 200\n")
-	output := migrateConfig(1, input)
+	output, err := migrateConfig(1, input)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var migrated fileConfig
 	if err := yaml.Unmarshal(output, &migrated); err != nil {
 		t.Fatalf("unmarshal migrated config: %v", err)
 	}
-	if migrated.Version != 2 {
-		t.Fatalf("version = %d, want 2", migrated.Version)
+	if migrated.Version != configVersion {
+		t.Fatalf("version = %d, want %d", migrated.Version, configVersion)
 	}
 	if migrated.GameListenAddr != ":6000" || migrated.DBPath != "data/players.db" {
 		t.Fatalf("migration lost existing settings: %+v", migrated)
@@ -38,5 +43,65 @@ func TestConfigDefaultsDoNotInventBackend(t *testing.T) {
 	}
 	if strings.TrimSpace(cfg.ProxyIssuer) == "" {
 		t.Fatal("proxy issuer default must be set")
+	}
+}
+
+func TestLoadConfigMigratesV2AndKeepsBackup(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	original := []byte("version: 2\nrequire_chat_sign_in: true\nlobby_room_chooser: true\nfuture_setting: retained\n")
+	if err := os.WriteFile(path, original, 0640); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := loadConfigFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Version != configVersion || !cfg.LobbyRoomChooser || !cfg.RequireChatSignIn {
+		t.Fatal("migration did not advance the version and preserve the enabled chooser")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var values map[string]any
+	if err := yaml.Unmarshal(data, &values); err != nil {
+		t.Fatal(err)
+	}
+	if values["future_setting"] != "retained" {
+		t.Fatal("migration removed an unrecognized key")
+	}
+	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0640 {
+		t.Fatalf("config permissions changed: %v, %v", info, err)
+	}
+
+	if _, err := loadConfigFile(path); err != nil {
+		t.Fatal(err)
+	}
+	backups, err := filepath.Glob(path + ".bak.v2-*")
+	if err != nil || len(backups) != 1 {
+		t.Fatalf("expected exactly one v2 backup, got %v (%v)", backups, err)
+	}
+	backup, err := os.ReadFile(backups[0])
+	if err != nil || string(backup) != string(original) {
+		t.Fatalf("backup did not preserve the original config: %v", err)
+	}
+	if info, err := os.Stat(backups[0]); err != nil || info.Mode().Perm() != 0600 {
+		t.Fatalf("backup is not private: %v, %v", info, err)
+	}
+}
+
+func TestMigrateV2AddsDisabledChooserWhenMissing(t *testing.T) {
+	data, err := migrateConfig(2, []byte("version: 2\nrequire_chat_sign_in: true\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var values map[string]any
+	if err := yaml.Unmarshal(data, &values); err != nil {
+		t.Fatal(err)
+	}
+	if values["lobby_room_chooser"] != false {
+		t.Fatal("missing chooser setting must migrate to an explicit false")
 	}
 }

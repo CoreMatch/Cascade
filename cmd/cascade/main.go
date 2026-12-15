@@ -13,8 +13,11 @@ import (
 )
 
 func main() {
-	cfg := config.Load()
 	logger := log.New(os.Stdout, "[cascade] ", log.LstdFlags|log.Lmicroseconds)
+	cfg, err := config.Load()
+	if err != nil {
+		logger.Fatalf("configuration setup failed: %v", err)
+	}
 
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()

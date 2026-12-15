@@ -2,7 +2,7 @@
 # 首次启动时若 config.yaml 不存在，程序会生成一份默认配置（不含后端），
 # 本文件用于说明全部可配置项，尤其是后端传输相关字段。
 
-version: 2
+version: 3
 
 # --- 监听 ---
 game_listen_addr: ":5123"        # 游戏 TCP 监听地址（RW 客户端连入）
@@ -36,7 +36,7 @@ chat_rate_limit: 5
 # in-game prompt for email/username login or account claim.
 # require_chat_sign_in: true # Armorial client needs ops.credentials.verify + ops.users.claim.
 # Enable on a default backend dedicated to the lobby that leaves dialogs to Cascade.
-# lobby_room_chooser: true # Requires require_chat_sign_in.
+lobby_room_chooser: false # Enable only with require_chat_sign_in.
 # command_cutover: true # Require the matching slash-only Avalon catalog on every backend.
 # chat_registration_url: "https://auth.example.net/register"
 
