@@ -55,6 +55,22 @@ type PublicationRoom struct {
 	LobbyPort int    `yaml:"lobby_port" json:"lobbyPort"`
 }
 
+// CompetitionTokenConfig authorizes one competition service principal on the
+// /api/competition control plane. Scopes are separate authorities ("create",
+// "control", "renew"); a principal only gets what it is granted.
+type CompetitionTokenConfig struct {
+	Token     string   `yaml:"token" json:"-"` // operator-issued bearer secret; never serialized or logged
+	Principal string   `yaml:"principal" json:"principal"`
+	Scopes    []string `yaml:"scopes" json:"scopes"`
+}
+
+// CompetitionConfig is the grant table of the competition control plane. An
+// empty table (the zero value) denies every /api/competition request: callers
+// are unconfigured by default rather than implicitly trusted.
+type CompetitionConfig struct {
+	Tokens []CompetitionTokenConfig `yaml:"tokens" json:"tokens"`
+}
+
 type BackendConfig struct {
 	ID          string   `yaml:"id" json:"id"`
 	ControlURL  string   `yaml:"control_url" json:"controlUrl"`
@@ -117,6 +133,7 @@ type Config struct {
 	RoomSnapshotIntervalSec  int
 	PendingSessionTimeoutSec int
 	MCA                      MCAConfig
+	Competition              CompetitionConfig
 	Publication              PublicationConfig
 }
 
@@ -125,44 +142,45 @@ type Config struct {
 // relay_handshake_id, room_code_prefix, default_*, maps_dir, mods_dir,
 // heartbeat_interval_sec) are ignored on load; see knowledge entry 0001.
 type fileConfig struct {
-	Version                  int             `yaml:"version"`
-	GameListenAddr           string          `yaml:"game_listen_addr"`
-	HTTPListenAddr           string          `yaml:"http_listen_addr"`
-	PublicGameHost           string          `yaml:"public_game_host"`
-	DBType                   string          `yaml:"db_type"`
-	DBPath                   string          `yaml:"db_path"`
-	MySQLDSN                 string          `yaml:"mysql_dsn"`
-	RedisAddr                string          `yaml:"redis_addr"`
-	RedisPassword            string          `yaml:"redis_password"`
-	RedisDB                  int             `yaml:"redis_db"`
-	RedisPrefix              string          `yaml:"redis_prefix"`
-	HRPAuthURL               string          `yaml:"hrpauth_url"`
-	HRPAuthClientID          string          `yaml:"hrpauth_client_id"`
-	HRPAuthClientSecret      string          `yaml:"hrpauth_client_secret"`
-	HRPAuthServiceName       string          `yaml:"hrpauth_service_name"`
-	HRPAuthRelayPrefix       string          `yaml:"hrpauth_relay_prefix"`
-	PresenceTTLSec           int             `yaml:"presence_ttl_sec"`
-	RegisterTimeoutSec       int             `yaml:"register_timeout_sec"`
-	ReadTimeoutSec           int             `yaml:"read_timeout_sec"`
-	MaxConnections           int             `yaml:"max_connections"`
-	RequireChatSignIn        bool            `yaml:"require_chat_sign_in"`
-	LobbyRoomChooser         bool            `yaml:"lobby_room_chooser"`
-	HostedRoomsEnabled       bool            `yaml:"hosted_rooms_enabled"`
-	CommandCutover           bool            `yaml:"command_cutover"`
-	ChatRegistrationURL      string          `yaml:"chat_registration_url"`
-	ChatRateLimit            int             `yaml:"chat_rate_limit"`
-	DefaultBackendID         string          `yaml:"default_backend_id"`
-	Backends                 []BackendConfig `yaml:"backends"`
-	ProxyIssuer              string          `yaml:"proxy_issuer"`
-	ProxyKeyID               string          `yaml:"proxy_key_id"`
-	ProxyPrivateKeyPath      string          `yaml:"proxy_private_key_path"`
-	BackendClientCert        string          `yaml:"backend_client_cert"`
-	BackendClientKey         string          `yaml:"backend_client_key"`
-	BackendCAPool            string          `yaml:"backend_ca_pool"`
-	HealthIntervalSec        int             `yaml:"health_interval_sec"`
-	RoomSnapshotIntervalSec  int             `yaml:"room_snapshot_interval_sec"`
-	PendingSessionTimeoutSec int             `yaml:"pending_session_timeout_sec"`
-	MCA                      MCAConfig       `yaml:"mca"`
+	Version                  int               `yaml:"version"`
+	GameListenAddr           string            `yaml:"game_listen_addr"`
+	HTTPListenAddr           string            `yaml:"http_listen_addr"`
+	PublicGameHost           string            `yaml:"public_game_host"`
+	DBType                   string            `yaml:"db_type"`
+	DBPath                   string            `yaml:"db_path"`
+	MySQLDSN                 string            `yaml:"mysql_dsn"`
+	RedisAddr                string            `yaml:"redis_addr"`
+	RedisPassword            string            `yaml:"redis_password"`
+	RedisDB                  int               `yaml:"redis_db"`
+	RedisPrefix              string            `yaml:"redis_prefix"`
+	HRPAuthURL               string            `yaml:"hrpauth_url"`
+	HRPAuthClientID          string            `yaml:"hrpauth_client_id"`
+	HRPAuthClientSecret      string            `yaml:"hrpauth_client_secret"`
+	HRPAuthServiceName       string            `yaml:"hrpauth_service_name"`
+	HRPAuthRelayPrefix       string            `yaml:"hrpauth_relay_prefix"`
+	PresenceTTLSec           int               `yaml:"presence_ttl_sec"`
+	RegisterTimeoutSec       int               `yaml:"register_timeout_sec"`
+	ReadTimeoutSec           int               `yaml:"read_timeout_sec"`
+	MaxConnections           int               `yaml:"max_connections"`
+	RequireChatSignIn        bool              `yaml:"require_chat_sign_in"`
+	LobbyRoomChooser         bool              `yaml:"lobby_room_chooser"`
+	HostedRoomsEnabled       bool              `yaml:"hosted_rooms_enabled"`
+	CommandCutover           bool              `yaml:"command_cutover"`
+	ChatRegistrationURL      string            `yaml:"chat_registration_url"`
+	ChatRateLimit            int               `yaml:"chat_rate_limit"`
+	DefaultBackendID         string            `yaml:"default_backend_id"`
+	Backends                 []BackendConfig   `yaml:"backends"`
+	ProxyIssuer              string            `yaml:"proxy_issuer"`
+	ProxyKeyID               string            `yaml:"proxy_key_id"`
+	ProxyPrivateKeyPath      string            `yaml:"proxy_private_key_path"`
+	BackendClientCert        string            `yaml:"backend_client_cert"`
+	BackendClientKey         string            `yaml:"backend_client_key"`
+	BackendCAPool            string            `yaml:"backend_ca_pool"`
+	HealthIntervalSec        int               `yaml:"health_interval_sec"`
+	RoomSnapshotIntervalSec  int               `yaml:"room_snapshot_interval_sec"`
+	PendingSessionTimeoutSec int               `yaml:"pending_session_timeout_sec"`
+	MCA                      MCAConfig         `yaml:"mca"`
+	Competition              CompetitionConfig `yaml:"competition"`
 
 	Publication PublicationConfig `yaml:"publication"`
 }
@@ -311,6 +329,7 @@ func fileConfigToConfig(fc fileConfig) Config {
 		RoomSnapshotIntervalSec:  fc.RoomSnapshotIntervalSec,
 		PendingSessionTimeoutSec: fc.PendingSessionTimeoutSec,
 		MCA:                      fc.MCA,
+		Competition:              fc.Competition,
 		HostedRoomsEnabled:       fc.HostedRoomsEnabled,
 		Publication:              fc.Publication,
 	}

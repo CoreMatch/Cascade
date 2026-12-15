@@ -121,6 +121,22 @@ mca:
     # - target: "10.0.0.5:5124"           # MCA 成局携带的子服地址（host 大小写不敏感）
     #   backend: "backend-b"              # 必须是上方 backends 中已登记的 id
 
+# --- 赛事控制面（可选；契约 1.4.0 /api/competition/*） ---
+# 每个 token 标识一个赛事服务主体（principal），scopes 是相互独立的授权：
+#   create  = POST /api/competition/rooms（按 requestId 幂等建房）
+#   control = 读房/关房/提交房间操作/读回执
+#   renew   = 续租服务在场租约（create/control 不含此权限）
+# 语义：本节缺失或 tokens 为空 => 所有 /api/competition 请求一律 401
+# cascade_competition_denied（默认拒绝，不存在隐式信任）；token 缺失/未知
+# => 401，scope 不足 => 403（renew 缺 scope 按契约同样返回 401）。
+# token 是运维签发的机密，绝不写日志、绝不出现在任何序列化输出中；赛事响应
+# 也永不回传游戏地址/controlUrl 或任何玩家加入凭证。
+# competition:
+#   tokens:
+#     - token: "<32+ 位随机串>"        # Authorization: Bearer <token>
+#       principal: "autumn-cup"        # 归属校验按 principal 隔离
+#       scopes: ["create", "control", "renew"]
+
 # --- 进程外插件（可选） ---
 # 插件清单不在 config.yaml 里：它是工作目录下的独立文件 Plugins.json
 #（缺失/为空 = 零插件零回归；非法 = 启动显式失败）。
