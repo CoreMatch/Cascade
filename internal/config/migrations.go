@@ -38,8 +38,7 @@ func migrateConfig(version int, data []byte) ([]byte, error) {
 			}
 			version = 2
 		case 2:
-			// Taking ownership of the backend's dialogs still requires opt-in.
-			setMissing(values, "lobby_room_chooser", false)
+			setMissing(values, "lobby_room_chooser", defaultLobbyRoomChooser)
 			version = 3
 		default:
 			return nil, fmt.Errorf("no migration from version %d to %d", version, configVersion)

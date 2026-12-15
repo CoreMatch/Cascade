@@ -337,7 +337,7 @@ func (s *Server) handleRoutedConnection(ctx context.Context, clientConn net.Conn
 			s.sendKick(clientConn, "This room entry is unavailable")
 			return
 		}
-		lobbyRoomChooser = s.cfg.LobbyRoomChooser && strings.TrimSpace(info.Query) == ""
+		lobbyRoomChooser = s.cfg.RequireChatSignIn && s.cfg.LobbyRoomChooser && strings.TrimSpace(info.Query) == ""
 		upstream, err = s.directory.RouteInitial(info.Query)
 		if err != nil {
 			s.sendKick(clientConn, "No available backend")
@@ -378,9 +378,6 @@ func (s *Server) sendKick(conn net.Conn, reason string) {
 }
 
 func (s *Server) validate() error {
-	if s.cfg.LobbyRoomChooser && !s.cfg.RequireChatSignIn {
-		return errors.New("lobby_room_chooser requires require_chat_sign_in")
-	}
 	if s.cfg.CommandCutover && !s.cfg.RequireChatSignIn {
 		return errors.New("command_cutover requires require_chat_sign_in")
 	}

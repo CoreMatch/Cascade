@@ -49,7 +49,7 @@ func TestConfigDefaultsDoNotInventBackend(t *testing.T) {
 func TestLoadConfigMigratesV2AndKeepsBackup(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.yaml")
-	original := []byte("version: 2\nrequire_chat_sign_in: true\nlobby_room_chooser: true\nfuture_setting: retained\n")
+	original := []byte("version: 2\nrequire_chat_sign_in: true\nlobby_room_chooser: false\nfuture_setting: retained\n")
 	if err := os.WriteFile(path, original, 0640); err != nil {
 		t.Fatal(err)
 	}
@@ -58,8 +58,8 @@ func TestLoadConfigMigratesV2AndKeepsBackup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Version != configVersion || !cfg.LobbyRoomChooser || !cfg.RequireChatSignIn {
-		t.Fatal("migration did not advance the version and preserve the enabled chooser")
+	if cfg.Version != configVersion || cfg.LobbyRoomChooser || !cfg.RequireChatSignIn {
+		t.Fatal("migration did not advance the version and preserve the explicitly disabled chooser")
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -92,7 +92,7 @@ func TestLoadConfigMigratesV2AndKeepsBackup(t *testing.T) {
 	}
 }
 
-func TestMigrateV2AddsDisabledChooserWhenMissing(t *testing.T) {
+func TestMigrateV2EnablesChooserWhenMissing(t *testing.T) {
 	data, err := migrateConfig(2, []byte("version: 2\nrequire_chat_sign_in: true\n"))
 	if err != nil {
 		t.Fatal(err)
@@ -101,7 +101,23 @@ func TestMigrateV2AddsDisabledChooserWhenMissing(t *testing.T) {
 	if err := yaml.Unmarshal(data, &values); err != nil {
 		t.Fatal(err)
 	}
-	if values["lobby_room_chooser"] != false {
-		t.Fatal("missing chooser setting must migrate to an explicit false")
+	if values["lobby_room_chooser"] != true {
+		t.Fatal("missing chooser setting must migrate to an explicit true")
+	}
+}
+
+func TestLoadConfigDefaultsLobbyChooser(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	generated, err := loadConfigFile(path)
+	if err != nil || !generated.LobbyRoomChooser {
+		t.Fatalf("new config must enable the chooser by default: %v", err)
+	}
+
+	if err := os.WriteFile(path, []byte("version: 3\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	existing, err := loadConfigFile(path)
+	if err != nil || !existing.LobbyRoomChooser {
+		t.Fatalf("v3 config without a chooser setting must load the default: %v", err)
 	}
 }

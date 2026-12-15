@@ -12,8 +12,9 @@ import (
 )
 
 const (
-	configVersion  = 3
-	configFilePath = "config.yaml"
+	configVersion           = 3
+	configFilePath          = "config.yaml"
+	defaultLobbyRoomChooser = true
 )
 
 // MCATargetConfig maps one MCA join_target ("host:port" of a sub-server) to
@@ -201,7 +202,7 @@ func loadConfigFile(configPath string) (fileConfig, error) {
 		return defaultFileConfig(), nil
 	}
 
-	var fc fileConfig
+	fc := fileConfig{LobbyRoomChooser: defaultLobbyRoomChooser}
 	if err := yaml.Unmarshal(data, &fc); err != nil {
 		log.Printf("[config] failed to parse %s: %v, using defaults", configPath, err)
 		return defaultFileConfig(), nil
@@ -213,7 +214,7 @@ func loadConfigFile(configPath string) (fileConfig, error) {
 		if err != nil {
 			return fileConfig{}, fmt.Errorf("migrate %s: %w", configPath, err)
 		}
-		var updated fileConfig
+		updated := fileConfig{LobbyRoomChooser: defaultLobbyRoomChooser}
 		if err := yaml.Unmarshal(migrated, &updated); err != nil {
 			return fileConfig{}, fmt.Errorf("parse migrated config %s: %w", configPath, err)
 		}
@@ -245,6 +246,7 @@ func defaultFileConfig() fileConfig {
 		ReadTimeoutSec:           90,
 		MaxConnections:           0,
 		ChatRateLimit:            5,
+		LobbyRoomChooser:         defaultLobbyRoomChooser,
 		DefaultBackendID:         "",
 		ProxyIssuer:              "cascade",
 		ProxyKeyID:               "",
