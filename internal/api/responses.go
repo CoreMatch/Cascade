@@ -25,6 +25,20 @@ const (
 	codeCascadeBindingNotFound       = "cascade_binding_not_found"
 )
 
+// Competition control plane (/api/competition/*, contract 1.4.0). All of them
+// deny or fail closed: an unconfigured caller has no authority at all.
+const (
+	codeCascadeCompetitionDenied              = "cascade_competition_denied"
+	codeCascadeCompetitionNotFound            = "cascade_competition_not_found"
+	codeCascadeCompetitionInvalidParticipants = "cascade_competition_invalid_participants"
+	codeCascadeCompetitionInvalidOperation    = "cascade_competition_invalid_operation"
+	codeCascadeCompetitionOperationIDConflict = "cascade_competition_operation_id_conflict"
+	codeCascadeCompetitionCapacityUnavailable = "cascade_competition_capacity_unavailable"
+	codeCascadeCompetitionGenerationMismatch  = "cascade_competition_generation_mismatch"
+	codeCascadeCompetitionRevisionStale       = "cascade_competition_revision_stale"
+	codeCascadeCompetitionGrantRevoked        = "cascade_competition_grant_revoked"
+)
+
 // newRequestID returns a random 32-character hex identifier carried in every
 // error envelope so operators can correlate a response with its log lines.
 func newRequestID() string {

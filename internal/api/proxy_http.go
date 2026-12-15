@@ -25,8 +25,14 @@ type ProxyService interface {
 }
 
 // ProxyRouter exposes the existing management surface as a backend facade.
-func ProxyRouter(server ProxyService, authClient *auth.Client, db database.Store) *gin.Engine {
+func ProxyRouter(server ProxyService, authClient *auth.Client, db database.Store, opts ...ProxyOption) *gin.Engine {
 	engine := gin.New()
+	options := &proxyOptions{}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(options)
+		}
+	}
 	engine.Use(gin.Logger(), gin.CustomRecoveryWithWriter(os.Stderr, func(c *gin.Context, recovered any) {
 		fmt.Fprintf(os.Stderr, "[recovery] panic recovered: %v\n", recovered)
 		writeError(c, http.StatusInternalServerError, codeInternalError, "internal error")
@@ -120,6 +126,7 @@ func ProxyRouter(server ProxyService, authClient *auth.Client, db database.Store
 		forwardRoom(c, server, http.MethodGet, c.Param("code"), "/players", nil)
 	})
 
+	registerCompetitionRoutes(engine, options.competition, options.competitionTokens)
 	registerAccountRoutes(engine, authClient, db)
 	registerInternalRoutes(engine, authClient, db)
 	return engine
