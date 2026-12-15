@@ -246,25 +246,25 @@ func registerCompetitionRoutes(engine *gin.Engine, service CompetitionService, t
 		writeCompetition(c, raw, status, err, http.StatusOK)
 	})
 
-	rooms.GET("/:id", func(c *gin.Context) {
+	rooms.GET("/:reservationId", func(c *gin.Context) {
 		caller, ok := requireCompetitionScope(c, competitionScopeControl, http.StatusForbidden)
 		if !ok {
 			return
 		}
-		raw, status, err := service.GetCompetitionRoom(c.Request.Context(), caller.principal, c.Param("id"))
+		raw, status, err := service.GetCompetitionRoom(c.Request.Context(), caller.principal, c.Param("reservationId"))
 		writeCompetition(c, raw, status, err, http.StatusOK)
 	})
 
-	rooms.DELETE("/:id", func(c *gin.Context) {
+	rooms.DELETE("/:reservationId", func(c *gin.Context) {
 		caller, ok := requireCompetitionScope(c, competitionScopeControl, http.StatusForbidden)
 		if !ok {
 			return
 		}
-		raw, status, err := service.DeleteCompetitionRoom(c.Request.Context(), caller.principal, c.Param("id"))
+		raw, status, err := service.DeleteCompetitionRoom(c.Request.Context(), caller.principal, c.Param("reservationId"))
 		writeCompetition(c, raw, status, err, http.StatusNoContent)
 	})
 
-	rooms.POST("/:id/operations", func(c *gin.Context) {
+	rooms.POST("/:reservationId/operations", func(c *gin.Context) {
 		caller, ok := requireCompetitionScope(c, competitionScopeControl, http.StatusForbidden)
 		if !ok {
 			return
@@ -273,22 +273,22 @@ func registerCompetitionRoutes(engine *gin.Engine, service CompetitionService, t
 		if !ok {
 			return
 		}
-		raw, status, err := service.SubmitCompetitionOperation(c.Request.Context(), caller.principal, c.Param("id"), body)
+		raw, status, err := service.SubmitCompetitionOperation(c.Request.Context(), caller.principal, c.Param("reservationId"), body)
 		writeCompetition(c, raw, status, err, http.StatusAccepted)
 	})
 
-	rooms.GET("/:id/operations/:opId", func(c *gin.Context) {
+	rooms.GET("/:reservationId/operations/:operationId", func(c *gin.Context) {
 		caller, ok := requireCompetitionScope(c, competitionScopeControl, http.StatusForbidden)
 		if !ok {
 			return
 		}
-		raw, status, err := service.GetCompetitionOperation(c.Request.Context(), caller.principal, c.Param("id"), c.Param("opId"))
+		raw, status, err := service.GetCompetitionOperation(c.Request.Context(), caller.principal, c.Param("reservationId"), c.Param("operationId"))
 		writeCompetition(c, raw, status, err, http.StatusOK)
 	})
 
 	// Renewal is the one control-plane route that answers 401 rather than 403
 	// when the scope grant is missing, exactly as the contract registers it.
-	rooms.POST("/:id/renew", func(c *gin.Context) {
+	rooms.POST("/:reservationId/renew", func(c *gin.Context) {
 		caller, ok := requireCompetitionScope(c, competitionScopeRenew, http.StatusUnauthorized)
 		if !ok {
 			return
@@ -302,7 +302,7 @@ func registerCompetitionRoutes(engine *gin.Engine, service CompetitionService, t
 		if request.LeaseSeconds > 0 {
 			body["leaseSeconds"] = request.LeaseSeconds
 		}
-		raw, status, err := service.RenewCompetitionRoom(c.Request.Context(), caller.principal, c.Param("id"), body)
+		raw, status, err := service.RenewCompetitionRoom(c.Request.Context(), caller.principal, c.Param("reservationId"), body)
 		writeCompetition(c, raw, status, err, http.StatusOK)
 	})
 }
