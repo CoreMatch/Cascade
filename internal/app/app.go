@@ -110,7 +110,7 @@ func New(cfg config.Config, logger *log.Logger, sdkFS embed.FS) *App {
 	}
 	httpServer := &http.Server{
 		Addr:    cfg.HTTPListenAddr,
-		Handler: api.ProxyRouter(proxyServer, authClient, db),
+		Handler: api.ProxyRouter(proxyServer, authClient, db, api.WithCompetition(proxyServer, cfg.Competition.Tokens)),
 	}
 
 	return &App{

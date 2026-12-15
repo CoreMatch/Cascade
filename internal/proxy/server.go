@@ -46,6 +46,7 @@ type Server struct {
 	plugins     *plugin.Hub
 	publication *publication
 	hosted      *hostedLobby
+	competition *competitionService
 	connections atomic.Int32
 }
 
@@ -83,6 +84,10 @@ func NewServer(cfg config.Config, logger *log.Logger, db database.Store, rdb *re
 	if err != nil {
 		return nil, err
 	}
+	// The competition control plane exists whether or not any token is granted:
+	// an empty grant table denies every request at the HTTP boundary instead of
+	// making the surface look unimplemented.
+	server.competition = newCompetitionService(server.DefaultBackend, logger)
 	return server, nil
 }
 
