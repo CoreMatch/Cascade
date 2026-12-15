@@ -42,6 +42,11 @@ type session struct {
 	admittedRoom          atomic.Pointer[string]
 	interactiveAuthStage  authPromptStage
 	interactiveAuthValue  string
+	lobbyRoomChooser      bool
+	roomPromptOpen        bool
+	lobbyPage             int
+	promptID              int32
+	entryCommitted        atomic.Bool
 	// routeOnce guarantees the MCA assignment query runs at most once per
 	// session even though it can be triggered from two places (identity
 	// binding with restored auth, and a successful /login or /claim).
@@ -98,7 +103,7 @@ func (s *session) clientToBackend(ctx context.Context) error {
 			readTimeout := s.server.cfg.ReadTimeoutSec
 			// Avalon keeps relay input prompts alive for up to five minutes.
 			// Match that window while the native credential dialog is active.
-			if s.interactiveAuthStage != authPromptIdle && readTimeout < 300 {
+			if (s.interactiveAuthStage != authPromptIdle || s.roomPromptOpen) && readTimeout < 300 {
 				readTimeout = 300
 			}
 			_ = s.client.SetReadDeadline(time.Now().Add(time.Duration(readTimeout) * time.Second))
@@ -121,12 +126,14 @@ func (s *session) clientToBackend(ctx context.Context) error {
 			s.emitPlayerRegistered()
 			if s.server.cfg.RequireChatSignIn && !s.authenticated {
 				s.beginInteractiveAuth()
+			} else {
+				s.beginLobbySelection(ctx)
 			}
 			s.maybeRouteToMatch(ctx)
 		} else if !s.bound.Load() {
 			return errors.New("client sent game data before identity binding")
 		}
-		if packet.Type == protocol.TypeRelayServerTypeReply && s.handleInteractiveAuth(ctx, packet.Body) {
+		if packet.Type == protocol.TypeRelayServerTypeReply && s.handleInputReply(ctx, packet.Body) {
 			continue
 		}
 		if packet.Type == protocol.TypeChatReceive && s.handleAuthChat(ctx, packet.Body) {
@@ -148,6 +155,9 @@ func (s *session) backendToClient(ctx context.Context) error {
 			return err
 		}
 		s.trace("b->c", packet.Type, len(raw))
+		if s.lobbyRoomChooser && packet.Type == protocol.TypeRelayServerType {
+			continue
+		}
 		if !s.bound.Load() && packet.Type != protocol.TypePreregister {
 			return errors.New("backend sent game data before identity binding")
 		}
@@ -286,6 +296,7 @@ func (s *session) handleAuthChat(ctx context.Context, body []byte) bool {
 			uuid, active := s.server.rdb.IsAuthenticated(s.playerID)
 			if !active || uuid != s.haUserUUID {
 				s.authenticated, s.haUserUUID = false, ""
+				s.roomPromptOpen = false
 				s.updateGuidanceIdentity()
 			}
 		}
@@ -505,6 +516,7 @@ func (s *session) loginCredentials(ctx context.Context, identifier, password str
 		return
 	}
 	s.reply(i18n.T(s.locale, "msg.auth_success"))
+	s.beginLobbySelection(ctx)
 	s.maybeRouteToMatch(ctx)
 }
 
@@ -591,6 +603,7 @@ func (s *session) claimCredentials(ctx context.Context, email, password string) 
 		return
 	}
 	s.reply(i18n.T(s.locale, "msg.claim_success"))
+	s.beginLobbySelection(ctx)
 	s.maybeRouteToMatch(ctx)
 }
 
@@ -613,7 +626,15 @@ func (s *session) beginInteractiveAuth() {
 }
 
 func (s *session) sendInteractivePrompt(message string) {
-	packet, err := protocol.EncodeInputPrompt(message)
+	id := int32(5)
+	if s.lobbyRoomChooser {
+		if s.promptID == 0 {
+			s.promptID = 5
+		}
+		s.promptID++
+		id = s.promptID
+	}
+	packet, err := protocol.EncodeInputPromptWithID(id, message)
 	if err != nil {
 		return
 	}
@@ -777,20 +798,35 @@ func (s *session) commandGoto(ctx context.Context, args []string) {
 		eligible := room.Backend.RoomJoinEligible(probeCtx, room.Room, s.playerID, s.playerName)
 		cancel()
 		if eligible && s.routeStillAvailable(room) {
-			s.reply(i18n.T(s.locale, "msg.goto_ok", room.Code))
-			target := net.JoinHostPort(host, strconv.Itoa(room.Port))
-			s.server.logger.Printf("[proxy] session %s goto %s -> %s", s.sessionID, room.Code, target)
-			if room.ExactBinding {
-				target += "/" + jumpRoomSelector(room)
-			}
-			s.writeMu.Lock()
-			_ = protocol.WritePacket(s.client, protocol.EncodeReconnect(target))
-			s.writeMu.Unlock()
+			s.jumpToRoom(host, room)
 			return
 		}
 		break
 	}
 	s.reply(i18n.T(s.locale, "msg.goto_not_found", args[0]))
+}
+
+func (s *session) jumpToRoom(host string, room backend.JumpRoom) {
+	if !s.claimEntry() {
+		return
+	}
+	s.roomPromptOpen = false
+	s.reply(i18n.T(s.locale, "msg.goto_ok", room.Code))
+	target := net.JoinHostPort(host, strconv.Itoa(room.Port))
+	s.server.logger.Printf("[proxy] session %s goto %s -> %s", s.sessionID, room.Code, target)
+	if room.ExactBinding {
+		target += "/" + jumpRoomSelector(room)
+	}
+	s.writeMu.Lock()
+	err := protocol.WritePacket(s.client, protocol.EncodeReconnect(target))
+	s.writeMu.Unlock()
+	if err != nil && s.lobbyRoomChooser {
+		s.entryCommitted.Store(false)
+	}
+}
+
+func (s *session) claimEntry() bool {
+	return !s.lobbyRoomChooser || s.entryCommitted.CompareAndSwap(false, true)
 }
 
 func (s *session) roomRoutes() []backend.JumpRoom {
@@ -856,6 +892,10 @@ func (s *session) availableRooms(ctx context.Context) []backend.JumpRoom {
 }
 
 func (s *session) commandRooms(ctx context.Context) {
+	if s.lobbyRoomChooser {
+		s.beginLobbySelection(ctx)
+		return
+	}
 	rooms := s.availableRooms(ctx)
 	if len(rooms) == 0 {
 		s.reply(i18n.T(s.locale, "msg.rooms_empty"))

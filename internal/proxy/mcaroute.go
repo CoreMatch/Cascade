@@ -239,6 +239,9 @@ func (s *session) routeToBackend(d mcacascade.Decision, locale string) {
 		s.reply(i18n.T(locale, "msg.jump_disabled"))
 		return
 	}
+	if !s.claimEntry() {
+		return
+	}
 	target := fmt.Sprintf("%s:%d", s.server.cfg.PublicGameHost, jumpPort)
 	logger.Printf("[mca] session %s player %s: routing to backend %s (group=%d match=%s team=%s) via %s",
 		s.sessionID, s.playerID, backendID, d.GroupID, d.MatchType, d.TeamID, target)
@@ -247,6 +250,9 @@ func (s *session) routeToBackend(d mcacascade.Decision, locale string) {
 	s.writeMu.Lock()
 	writeErr := protocol.WritePacket(s.client, packet)
 	s.writeMu.Unlock()
+	if writeErr != nil && s.lobbyRoomChooser {
+		s.entryCommitted.Store(false)
+	}
 	if writeErr == nil && s.server.plugins != nil {
 		s.server.plugins.EmitPlayerRouted(s.pluginPlayerInfo(), backendID, target)
 	}

@@ -35,6 +35,8 @@ chat_rate_limit: 5
 # Enable together with Redis and Armorial; signed-out players get a native
 # in-game prompt for email/username login or account claim.
 # require_chat_sign_in: true # Armorial client needs ops.credentials.verify + ops.users.claim.
+# Enable on a default backend dedicated to the lobby that leaves dialogs to Cascade.
+# lobby_room_chooser: true # Requires require_chat_sign_in.
 # command_cutover: true # Require the matching slash-only Avalon catalog on every backend.
 # chat_registration_url: "https://auth.example.net/register"
 

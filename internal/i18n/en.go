@@ -49,14 +49,18 @@ var enMessages = map[string]string{
 	"msg.lang_changed": "Language changed to English.",
 
 	// --- Lobby jump ---
-	"msg.usage.goto":     "Usage: /goto <room code>  (see /rooms)",
-	"msg.jump_disabled":  "Lobby jump is not configured on this proxy.",
-	"msg.goto_not_found": "No room found with code: %s",
-	"msg.goto_no_jump":   "Room %s has no jump entry configured.",
-	"msg.goto_ok":        "Jumping to %s ...",
-	"msg.rooms_empty":    "No rooms available.",
-	"msg.rooms_header":   "Rooms (join with /goto <code>):",
-	"msg.rooms_line":     "%s | %s | %d/%d players",
+	"msg.usage.goto":         "Usage: /goto <room code>  (see /rooms)",
+	"msg.jump_disabled":      "Lobby jump is not configured on this proxy.",
+	"msg.goto_not_found":     "No room found with code: %s",
+	"msg.goto_no_jump":       "Room %s has no jump entry configured.",
+	"msg.goto_ok":            "Jumping to %s ...",
+	"lobby.room_unavailable": "That room is unavailable.",
+	"lobby.enter_code":       "Enter a room code to join.",
+	"lobby.next_page":        "list  More rooms",
+	"lobby.stay":             "0  Stay in lobby",
+	"msg.rooms_empty":        "No rooms available.",
+	"msg.rooms_header":       "Rooms (join with /goto <code>):",
+	"msg.rooms_line":         "%s | %s | %d/%d players",
 
 	// --- MCA match routing (assignment-driven, same jump mechanism as /goto) ---
 	"msg.route_ok":             "Match found! Sending you to the game server...",

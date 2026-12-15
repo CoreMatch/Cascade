@@ -98,6 +98,7 @@ type Config struct {
 	ReadTimeoutSec           int
 	MaxConnections           int
 	RequireChatSignIn        bool
+	LobbyRoomChooser         bool
 	CommandCutover           bool
 	ChatRegistrationURL      string // Public account registration page
 	ChatRateLimit            int    // max messages per second per player
@@ -142,6 +143,7 @@ type fileConfig struct {
 	ReadTimeoutSec           int             `yaml:"read_timeout_sec"`
 	MaxConnections           int             `yaml:"max_connections"`
 	RequireChatSignIn        bool            `yaml:"require_chat_sign_in"`
+	LobbyRoomChooser         bool            `yaml:"lobby_room_chooser"`
 	CommandCutover           bool            `yaml:"command_cutover"`
 	ChatRegistrationURL      string          `yaml:"chat_registration_url"`
 	ChatRateLimit            int             `yaml:"chat_rate_limit"`
@@ -335,6 +337,7 @@ func fileConfigToConfig(fc fileConfig) Config {
 		ReadTimeoutSec:           fc.ReadTimeoutSec,
 		MaxConnections:           fc.MaxConnections,
 		RequireChatSignIn:        fc.RequireChatSignIn,
+		LobbyRoomChooser:         fc.LobbyRoomChooser,
 		CommandCutover:           fc.CommandCutover,
 		ChatRegistrationURL:      fc.ChatRegistrationURL,
 		ChatRateLimit:            fc.ChatRateLimit,

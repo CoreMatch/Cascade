@@ -286,6 +286,7 @@ func (s *Server) handleRoutedConnection(ctx context.Context, clientConn net.Conn
 	// targets its configured backend and can also pin a room instance.
 	var upstream *backend.Client
 	var expectedRoom string
+	var lobbyRoomChooser bool
 	var expectedRoomCreatedAt time.Time
 	if ingress != nil {
 		route, _, ok := s.publication.active(ingress.room, ingress.lobby)
@@ -336,6 +337,7 @@ func (s *Server) handleRoutedConnection(ctx context.Context, clientConn net.Conn
 			s.sendKick(clientConn, "This room entry is unavailable")
 			return
 		}
+		lobbyRoomChooser = s.cfg.LobbyRoomChooser && strings.TrimSpace(info.Query) == ""
 		upstream, err = s.directory.RouteInitial(info.Query)
 		if err != nil {
 			s.sendKick(clientConn, "No available backend")
@@ -365,7 +367,7 @@ func (s *Server) handleRoutedConnection(ctx context.Context, clientConn net.Conn
 	sess := &session{
 		server: s, client: clientConn, backend: backendConn,
 		backendClient: upstream, sessionID: sessionID, expectedRoom: expectedRoom, expectedRoomCreatedAt: expectedRoomCreatedAt, publicationIngress: ingress,
-		writeMu: &sync.Mutex{},
+		writeMu: &sync.Mutex{}, lobbyRoomChooser: lobbyRoomChooser,
 	}
 	sess.run(ctx)
 }
@@ -376,6 +378,9 @@ func (s *Server) sendKick(conn net.Conn, reason string) {
 }
 
 func (s *Server) validate() error {
+	if s.cfg.LobbyRoomChooser && !s.cfg.RequireChatSignIn {
+		return errors.New("lobby_room_chooser requires require_chat_sign_in")
+	}
 	if s.cfg.CommandCutover && !s.cfg.RequireChatSignIn {
 		return errors.New("command_cutover requires require_chat_sign_in")
 	}

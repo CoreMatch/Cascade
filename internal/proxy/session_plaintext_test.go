@@ -510,6 +510,72 @@ func TestCommandGotoSendsReconnectToJumpPort(t *testing.T) {
 		t.Fatalf("eligible player did not see the room: %v", rooms)
 	}
 
+	t.Run("signed-in chooser ignores stale replies and joins an exact generation", func(t *testing.T) {
+		peer, proxy := net.Pipe()
+		t.Cleanup(func() { peer.Close(); proxy.Close() })
+		if err := peer.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		server.rdb = &fakeAuthCache{uuid: "account", ok: true}
+		chooser := &session{
+			server: server, backendClient: sess.backendClient, client: proxy,
+			writeMu: new(sync.Mutex), playerID: "allowed", playerName: "Player",
+			locale: "en", authenticated: true, haUserUUID: "account", lobbyRoomChooser: true,
+		}
+		read := func(wantType int32) protocol.Packet {
+			t.Helper()
+			packet, err := protocol.ReadPacket(peer)
+			if err != nil || packet.Type != wantType {
+				t.Fatalf("read packet type %d, want %d (%v)", packet.Type, wantType, err)
+			}
+			return packet
+		}
+		reply := func(id int32, value string) []byte {
+			t.Helper()
+			w := protocol.NewWriter()
+			w.Byte(1)
+			w.Int32(id)
+			if err := w.String(value); err != nil {
+				t.Fatal(err)
+			}
+			return w.Bytes()
+		}
+
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			chooser.beginLobbySelection(ctx)
+		}()
+		prompt := read(protocol.TypeRelayServerType)
+		<-done
+		if !strings.Contains(string(prompt.Body), "GAME1") ||
+			!strings.Contains(string(prompt.Body), "Stay in lobby") ||
+			strings.Contains(string(prompt.Body), "new") {
+			t.Fatalf("unexpected lobby prompt: %q", prompt.Body)
+		}
+		if !chooser.handleInputReply(ctx, reply(5, "GAME1")) || chooser.entryCommitted.Load() {
+			t.Fatal("stale login reply selected a room")
+		}
+		id, err := protocol.InputPromptReplyID(prompt.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		done = make(chan struct{})
+		go func() {
+			defer close(done)
+			chooser.handleInputReply(ctx, reply(id, "GAME1"))
+		}()
+		read(protocol.TypeChatBroadcast)
+		jump := read(protocol.TypeReconnectTo)
+		<-done
+		if !strings.Contains(string(jump.Body), "cascade.example:5201/"+jumpRoomSelector(chooser.roomRoutes()[0])) {
+			t.Fatalf("wrong reconnect target: %q", jump.Body)
+		}
+		if !chooser.handleInputReply(ctx, reply(id, "GAME1")) {
+			t.Fatal("duplicate reply escaped lobby ownership")
+		}
+	})
+
 	// net.Pipe writes block until read, so run the command concurrently and
 	// drain the confirmation + reconnect packets below.
 	go sess.commandGoto(ctx, []string{"GAME1"})

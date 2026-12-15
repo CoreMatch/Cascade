@@ -46,14 +46,18 @@ var zhMessages = map[string]string{
 	"msg.lang_changed": "语言已切换为中文。",
 
 	// --- 大厅跳转 ---
-	"msg.usage.goto":     "用法: /goto <房间码>  (用 /rooms 查看)",
-	"msg.jump_disabled":  "本代理未配置大厅跳转。",
-	"msg.goto_not_found": "未找到房间码为 %s 的房间",
-	"msg.goto_no_jump":   "房间 %s 未配置跳转入口。",
-	"msg.goto_ok":        "正在跳转到 %s ...",
-	"msg.rooms_empty":    "当前没有可用房间。",
-	"msg.rooms_header":   "房间列表 (用 /goto <房间码> 加入):",
-	"msg.rooms_line":     "%s | %s | %d/%d 玩家",
+	"msg.usage.goto":         "用法: /goto <房间码>  (用 /rooms 查看)",
+	"msg.jump_disabled":      "本代理未配置大厅跳转。",
+	"msg.goto_not_found":     "未找到房间码为 %s 的房间",
+	"msg.goto_no_jump":       "房间 %s 未配置跳转入口。",
+	"msg.goto_ok":            "正在跳转到 %s ...",
+	"lobby.room_unavailable": "该房间已不可用。",
+	"lobby.enter_code":       "输入房间码加入。",
+	"lobby.next_page":        "list  更多房间",
+	"lobby.stay":             "0  留在大厅",
+	"msg.rooms_empty":        "当前没有可用房间。",
+	"msg.rooms_header":       "房间列表 (用 /goto <房间码> 加入):",
+	"msg.rooms_line":         "%s | %s | %d/%d 玩家",
 
 	// --- MCA 对局路由 (按成局分配转向, 复用 /goto 的跳转机制) ---
 	"msg.route_ok":             "匹配成功！正在送你进入对局服务器...",

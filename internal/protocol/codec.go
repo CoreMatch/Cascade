@@ -306,9 +306,13 @@ func EncodeKick(reason string) Packet {
 // used by the relay protocol. The vanilla client displays the prompt and
 // submits the field contents in TypeRelayServerTypeReply (118).
 func EncodeInputPrompt(message string) (Packet, error) {
+	return EncodeInputPromptWithID(5, message)
+}
+
+func EncodeInputPromptWithID(id int32, message string) (Packet, error) {
 	w := NewWriter()
 	w.Byte(1)
-	w.Int32(5)
+	w.Int32(id)
 	if err := w.String(message); err != nil {
 		return Packet{}, err
 	}
@@ -323,6 +327,14 @@ func DecodeInputPromptReply(body []byte) (string, error) {
 		return "", err
 	}
 	return r.String()
+}
+
+func InputPromptReplyID(body []byte) (int32, error) {
+	r := NewReader(body)
+	if err := r.Skip(1); err != nil {
+		return 0, err
+	}
+	return r.Int32()
 }
 
 // EncodeReconnect generates a PACKET_RECONNECT_TO (178) packet steering the
