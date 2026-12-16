@@ -121,9 +121,10 @@ func New(cfg config.Config, logger *log.Logger, sdkFS embed.FS) *App {
 		} else {
 			options = append(options, api.WithArenaLobby(verifier, settings.Principal, func() (api.ArenaLobbyProjection, error) {
 				observation, err := proxyServer.ArenaLobbyObservation()
-				// No advertisement until the authorization and transfer paths are active.
+				ports, enhanced := proxyServer.ArenaPublishedTransferPorts()
 				return api.ArenaLobbyProjection{
 					ArenaLobbyObservation: observation, Deployment: settings.Deployment, Lobby: settings.Lobby,
+					Enhanced: enhanced, TransferPorts: ports,
 				}, err
 			}))
 			options = append(options, api.WithArenaBindingDecision(verifier, settings.Principal, db))

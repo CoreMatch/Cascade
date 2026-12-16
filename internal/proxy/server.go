@@ -50,13 +50,15 @@ type Server struct {
 	// plugins is the out-of-process plugin hub (Plugins.json); nil when no
 	// manifest could be loaded is a startup error, an empty manifest yields a
 	// hub that does nothing (zero regression).
-	plugins     *plugin.Hub
-	publication *publication
-	hosted      *hostedLobby
-	competition *competitionService
-	arenaTLS    *tls.Config
-	arenaAPI    rwArenaAdmissionClient
-	connections atomic.Int32
+	plugins      *plugin.Hub
+	publication  *publication
+	hosted       *hostedLobby
+	competition  *competitionService
+	arenaTLS     *tls.Config
+	arenaAPI     rwArenaAdmissionClient
+	arenaPortsMu sync.RWMutex
+	arenaPorts   map[int]context.Context
+	connections  atomic.Int32
 }
 
 func NewServer(cfg config.Config, logger *log.Logger, db database.Store, rdb *redis.Client, authClient *auth.Client, plugins *plugin.Hub) (*Server, error) {
@@ -198,6 +200,21 @@ func (s *Server) Run(ctx context.Context) error {
 // empty for the main listener (route by Preregister room code) and a backend ID
 // for a jump listener (route straight to that backend).
 func (s *Server) serveGame(ctx context.Context, ln net.Listener, forcedBackendID string) error {
+	if s.arenaTLS != nil {
+		if addr, ok := ln.Addr().(*net.TCPAddr); ok {
+			s.arenaPortsMu.Lock()
+			if s.arenaPorts == nil {
+				s.arenaPorts = make(map[int]context.Context)
+			}
+			s.arenaPorts[addr.Port] = ctx
+			s.arenaPortsMu.Unlock()
+			defer func() {
+				s.arenaPortsMu.Lock()
+				delete(s.arenaPorts, addr.Port)
+				s.arenaPortsMu.Unlock()
+			}()
+		}
+	}
 	return s.acceptGame(ctx, ln, func(conn net.Conn) {
 		if s.arenaTLS != nil {
 			deadline := time.Now().Add(arenaIngressTimeout)
@@ -207,7 +224,7 @@ func (s *Server) serveGame(ctx context.Context, ln net.Listener, forcedBackendID
 				return
 			}
 			if enhanced {
-				admission, ok := handleEnhancedArenaConnection(ctx, stream, s.cfg, forcedBackendID, s.arenaAPI)
+				admission, ok := handleEnhancedArenaConnection(ctx, stream, s.cfg, forcedBackendID, s.arenaAPI, s.liveArenaTransferPorts)
 				if ok {
 					_ = stream.SetDeadline(time.Time{})
 					s.handleRoutedConnectionWithArena(ctx, stream, forcedBackendID, nil, admission)
@@ -285,6 +302,31 @@ func (s *Server) BackendStatuses() []backend.Status { return s.directory.Statuse
 
 func (s *Server) ArenaLobbyObservation() (backend.ArenaLobbyObservation, error) {
 	return s.directory.ArenaLobbyObservation(s.cfg.DefaultBackendID, s.cfg.RWArena.Room, time.Now().UTC())
+}
+
+func (s *Server) ArenaPublishedTransferPorts() ([]int, bool) {
+	if !s.cfg.RWArena.PublishLobby {
+		return nil, false
+	}
+	return s.liveArenaTransferPorts()
+}
+
+func (s *Server) liveArenaTransferPorts() ([]int, bool) {
+	if s.arenaTLS == nil || s.arenaAPI == nil || s.db == nil || arenaMainTransferPort(s.cfg) == 0 {
+		return nil, false
+	}
+	ports, ok := arenaTransferPorts(s.cfg)
+	if !ok {
+		return nil, false
+	}
+	s.arenaPortsMu.RLock()
+	defer s.arenaPortsMu.RUnlock()
+	for _, port := range ports {
+		if ctx := s.arenaPorts[port]; ctx == nil || ctx.Err() != nil {
+			return nil, false
+		}
+	}
+	return ports, true
 }
 
 func (s *Server) DefaultBackend() (*backend.Client, error) { return s.directory.Default() }
