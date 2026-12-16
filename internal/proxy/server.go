@@ -9,6 +9,7 @@ import (
 	"log"
 	"net"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -383,6 +384,15 @@ func (s *Server) selectedJumpRoom(client *backend.Client, selector string) (back
 	return backend.JumpRoom{}, false
 }
 
+func (s *Server) arenaLobbyReturn() (backend.JumpRoom, bool) {
+	ports, available, _ := s.ArenaLobbyRoutes()
+	main := arenaMainTransferPort(s.cfg)
+	if !available || !slices.Contains(ports, main) {
+		return backend.JumpRoom{}, false
+	}
+	return s.directory.ArenaLobbyReturn(s.cfg.DefaultBackendID, s.cfg.RWArena.Room, main, time.Now().UTC())
+}
+
 func (s *Server) handleRoutedConnection(ctx context.Context, clientConn net.Conn, forcedBackendID string, ingress *publicationIngress) {
 	s.handleRoutedConnectionWithArena(ctx, clientConn, forcedBackendID, ingress, nil)
 }
@@ -453,10 +463,22 @@ func (s *Server) handleRoutedConnectionWithArena(ctx context.Context, clientConn
 			return
 		}
 		if strings.HasPrefix(info.Query, jumpRoomSelectorPrefix) {
-			s.sendKick(clientConn, "This room entry is unavailable")
-			return
-		}
-		if strings.HasPrefix(info.Query, hostedSelectorPrefix) {
+			if arena == nil || !arena.transfer {
+				s.sendKick(clientConn, "This room entry is unavailable")
+				return
+			}
+			room, ok := s.arenaLobbyReturn()
+			if !ok || jumpRoomSelector(room) != info.Query {
+				s.sendKick(clientConn, "This room entry is unavailable")
+				return
+			}
+			upstream, expectedRoom, expectedRoomCreatedAt = room.Backend, room.Code, room.CreatedAt
+			first, err = protocol.WithPreregisterQuery(first, expectedRoom)
+			if err != nil {
+				s.sendKick(clientConn, "This client cannot select the room")
+				return
+			}
+		} else if strings.HasPrefix(info.Query, hostedSelectorPrefix) {
 			if s.hosted != nil {
 				hostedEntry = s.hosted.useTicket(strings.TrimPrefix(info.Query, hostedSelectorPrefix))
 			}

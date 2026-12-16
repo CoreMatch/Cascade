@@ -4,17 +4,110 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"io"
+	"log"
 	"net"
 	"slices"
 	"testing"
 	"time"
 
 	"cascade/internal/auth"
+	"cascade/internal/backend"
 	"cascade/internal/config"
 	"cascade/internal/database"
+	"cascade/internal/protocol"
 )
 
 type arenaRouteTestStore struct{ database.Store }
+
+func TestArenaReturnPinsCurrentLobbyAfterWithdrawal(t *testing.T) {
+	created := time.Now().UTC().Truncate(time.Second)
+	rooms := `[{"code":"LOBBY","players":1,"maxPlayers":8,"chatDiscoverable":true,"createdAt":"` + created.Format(time.RFC3339Nano) + `"}]`
+	control, game, forwarded := startJumpBackendWithBinding(t, "default", rooms, true)
+	cfg := config.Config{
+		GameListenAddr: "127.0.0.1:5123", PublicGameHost: "cascade.example",
+		DefaultBackendID: "default", HealthIntervalSec: 1, RoomSnapshotIntervalSec: 1,
+		RWArena:  config.RWArenaConfig{Room: "LOBBY"},
+		Backends: []config.BackendConfig{{ID: "default", ControlURL: control, GameAddress: game, TrustMode: "open"}},
+	}
+	dir, err := backend.NewDirectory(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir.Start(t.Context())
+	s := &Server{
+		cfg: cfg, directory: dir, logger: log.New(io.Discard, "", 0),
+		db: &arenaRouteTestStore{}, arenaTLS: &tls.Config{}, arenaAPI: &fakeArenaAdmissionClient{},
+		arenaRollout: arenaRollout{negotiating: true},
+		arenaPorts:   map[int]context.Context{5123: t.Context()},
+	}
+	var lobby backend.JumpRoom
+	waitUntil(t, 3*time.Second, func() bool {
+		var ok bool
+		lobby, ok = s.arenaLobbyReturn()
+		return ok
+	})
+	source := &session{server: s, backendClient: &backend.Client{ID: "jump"}}
+	if len(source.roomRoutes()) != 0 {
+		t.Fatal("stock player can see the Enhanced return route")
+	}
+	source.arenaVerified.Store(true)
+	if routes := source.roomRoutes(); len(routes) != 1 || routeKey(routes[0]) != routeKey(lobby) {
+		t.Fatalf("verified player cannot select the main lobby after withdrawal: %v", routes)
+	}
+
+	preregister := func(admission *arenaAdmission, selector string) net.Conn {
+		t.Helper()
+		peer, proxy := net.Pipe()
+		t.Cleanup(func() { peer.Close() })
+		_ = peer.SetDeadline(time.Now().Add(time.Second))
+		go s.handleRoutedConnectionWithArena(t.Context(), proxy, "", nil, admission)
+		w := protocol.NewWriter()
+		if err := w.String("com.corrodinggames.rts"); err != nil {
+			t.Fatal(err)
+		}
+		w.Int32(2)
+		w.Int32(176)
+		w.Int32(0)
+		if err := w.MaybeString(selector); err != nil {
+			t.Fatal(err)
+		}
+		if err := protocol.WritePacket(peer, w.Packet(protocol.TypePreregisterReceive)); err != nil {
+			t.Fatal(err)
+		}
+		return peer
+	}
+	current := jumpRoomSelector(lobby)
+	stale := lobby
+	stale.CreatedAt = created.Add(-time.Second)
+	for _, tc := range []struct {
+		name      string
+		admission *arenaAdmission
+		selector  string
+	}{
+		{"plaintext", nil, current},
+		{"initial Enhanced", &arenaAdmission{}, current},
+		{"stale instance", &arenaAdmission{transfer: true}, jumpRoomSelector(stale)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			peer := preregister(tc.admission, tc.selector)
+			packet, err := protocol.ReadPacket(peer)
+			if err != nil || packet.Type != protocol.TypeKick {
+				t.Fatalf("expected rejection before backend selection: %v, %v", packet, err)
+			}
+		})
+	}
+	preregister(&arenaAdmission{transfer: true}, current)
+	select {
+	case packet := <-forwarded:
+		info, err := protocol.DecodePreregister(packet.Body)
+		if err != nil || info.Query != "LOBBY" {
+			t.Fatalf("incorrect lobby preregistration: %+v (%v)", info, err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("return did not reach the main backend")
+	}
+}
 
 func TestArenaProjectionRequiresEveryLiveTLSRoute(t *testing.T) {
 	main, err := net.Listen("tcp4", "127.0.0.1:0")

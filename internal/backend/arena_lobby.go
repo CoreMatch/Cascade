@@ -24,7 +24,10 @@ type ArenaLobbyObservation struct {
 func (d *Directory) ArenaLobbyObservation(backendID, roomCode string, now time.Time) (ArenaLobbyObservation, error) {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
+	return d.arenaLobbyObservation(backendID, roomCode, now)
+}
 
+func (d *Directory) arenaLobbyObservation(backendID, roomCode string, now time.Time) (ArenaLobbyObservation, error) {
 	state := d.backends[d.defaultID]
 	if roomCode == "" || backendID != d.defaultID || state == nil ||
 		!state.Healthy || state.Failures != 0 || state.Snapshot.BackendID != backendID ||
@@ -69,4 +72,25 @@ func (d *Directory) ArenaLobbyObservation(backendID, roomCode string, now time.T
 
 func freshArenaTime(now, observation time.Time) bool {
 	return !observation.IsZero() && !observation.After(now) && now.Sub(observation) < arenaObservationMaxAge
+}
+
+// ArenaLobbyReturn is independent of publication, so admitted players can
+// return during withdrawal. Require the same exact-instance guarantee as a jump.
+func (d *Directory) ArenaLobbyReturn(backendID, roomCode string, port int, now time.Time) (JumpRoom, bool) {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	observation, err := d.arenaLobbyObservation(backendID, roomCode, now)
+	if err != nil || observation.State != "open" || port <= 0 {
+		return JumpRoom{}, false
+	}
+	state := d.backends[backendID]
+	if !state.Snapshot.ExactJumpRoomBinding || len(state.Snapshot.Rooms) != 1 {
+		return JumpRoom{}, false
+	}
+	room := state.Snapshot.Rooms[0]
+	if room.CreatedAt.IsZero() {
+		return JumpRoom{}, false
+	}
+	room.Members = nil
+	return JumpRoom{Room: room, Port: port, Backend: state.Client, ExactBinding: true}, true
 }

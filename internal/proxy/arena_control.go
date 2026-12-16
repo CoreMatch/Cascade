@@ -29,8 +29,9 @@ const (
 var errArenaControlFrame = errors.New("invalid Arena control frame")
 
 type arenaAdmission struct {
-	attempt auth.RWArenaAttempt
-	grant   auth.RWArenaGrant
+	attempt  auth.RWArenaAttempt
+	grant    auth.RWArenaGrant
+	transfer bool
 }
 
 type arenaHello struct {
@@ -287,7 +288,7 @@ func handleEnhancedArenaConnection(
 				return nil, false
 			}
 			_ = conn.SetDeadline(time.Time{})
-			return &arenaAdmission{attempt: attempt, grant: *grant}, true
+			return &arenaAdmission{attempt: attempt, grant: *grant, transfer: hello.PreviousAttemptID != ""}, true
 		}
 		timer := time.NewTimer(arenaConsumeInterval)
 		select {

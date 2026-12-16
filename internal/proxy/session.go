@@ -936,7 +936,19 @@ func (s *session) roomRoutes() []backend.JumpRoom {
 	if strings.TrimSpace(s.server.cfg.PublicGameHost) == "" {
 		return nil
 	}
-	return s.server.directory.JumpRooms(s.backendClient.ID)
+	routes := s.server.directory.JumpRooms(s.backendClient.ID)
+	if s.arenaVerified.Load() && s.backendClient.ID != s.server.cfg.DefaultBackendID {
+		if lobby, ok := s.server.arenaLobbyReturn(); ok {
+			for i, route := range routes {
+				if route.Backend == lobby.Backend {
+					routes[i] = lobby
+					return routes
+				}
+			}
+			routes = append(routes, lobby)
+		}
+	}
+	return routes
 }
 
 type roomRouteKey struct {
