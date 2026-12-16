@@ -199,6 +199,7 @@ func handleEnhancedArenaConnection(
 	forcedBackendID string,
 	api rwArenaAdmissionClient,
 	livePorts func() ([]int, bool),
+	initialAllowed func() bool,
 ) (*arenaAdmission, bool) {
 	if ctx.Err() != nil {
 		return nil, false
@@ -210,6 +211,10 @@ func handleEnhancedArenaConnection(
 	}
 	if code := validateArenaHello(hello, conn, cfg, forcedBackendID); code != "" {
 		writeArenaControlError(conn, code)
+		return nil, false
+	}
+	if hello.PreviousAttemptID == "" && !initialAllowed() {
+		writeArenaControlError(conn, "rw_selection_invalid")
 		return nil, false
 	}
 	if api == nil || livePorts == nil {
@@ -264,6 +269,10 @@ func handleEnhancedArenaConnection(
 			return nil, false
 		}
 		if !pending {
+			if hello.PreviousAttemptID == "" && !initialAllowed() {
+				writeArenaControlError(conn, "rw_selection_invalid")
+				return nil, false
+			}
 			ports, routesReady := livePorts()
 			if grant == nil || !routesReady {
 				writeArenaControlError(conn, "rw_dependency_unavailable")

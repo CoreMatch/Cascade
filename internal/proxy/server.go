@@ -56,6 +56,7 @@ type Server struct {
 	competition  *competitionService
 	arenaTLS     *tls.Config
 	arenaAPI     rwArenaAdmissionClient
+	arenaRollout arenaRollout
 	arenaPortsMu sync.RWMutex
 	arenaPorts   map[int]context.Context
 	connections  atomic.Int32
@@ -96,6 +97,9 @@ func NewServer(cfg config.Config, logger *log.Logger, db database.Store, rdb *re
 		cfg: cfg, logger: logger, db: db, rdb: cache, auth: authClient,
 		directory: directory, signer: signer, mcaRouter: router, plugins: plugins,
 		arenaTLS: arenaTLS, arenaAPI: arenaAPI,
+		arenaRollout: arenaRollout{
+			negotiating: arenaTLS != nil, publishing: arenaTLS != nil && cfg.RWArena.PublishLobby,
+		},
 	}
 	if err := server.validate(); err != nil {
 		return nil, err
@@ -218,13 +222,19 @@ func (s *Server) serveGame(ctx context.Context, ln net.Listener, forcedBackendID
 	return s.acceptGame(ctx, ln, func(conn net.Conn) {
 		if s.arenaTLS != nil {
 			deadline := time.Now().Add(arenaIngressTimeout)
-			stream, enhanced, err := classifyArenaIngress(ctx, conn, s.arenaTLS, deadline)
+			stream, enhanced, err := classifyArenaIngressWithTLS(ctx, conn, s.arenaTLSForConnection, deadline)
+			if enhanced {
+				defer s.finishArenaConnection()
+			}
 			if err != nil || ctx.Err() != nil {
 				_ = conn.Close()
 				return
 			}
 			if enhanced {
-				admission, ok := handleEnhancedArenaConnection(ctx, stream, s.cfg, forcedBackendID, s.arenaAPI, s.liveArenaTransferPorts)
+				admission, ok := handleEnhancedArenaConnection(ctx, stream, s.cfg, forcedBackendID, s.arenaAPI, s.liveArenaTransferPorts, func() bool {
+					_, publishing := s.arenaRollout.snapshot()
+					return publishing
+				})
 				if ok {
 					_ = stream.SetDeadline(time.Time{})
 					s.handleRoutedConnectionWithArena(ctx, stream, forcedBackendID, nil, admission)
@@ -302,13 +312,6 @@ func (s *Server) BackendStatuses() []backend.Status { return s.directory.Statuse
 
 func (s *Server) ArenaLobbyObservation() (backend.ArenaLobbyObservation, error) {
 	return s.directory.ArenaLobbyObservation(s.cfg.DefaultBackendID, s.cfg.RWArena.Room, time.Now().UTC())
-}
-
-func (s *Server) ArenaPublishedTransferPorts() ([]int, bool) {
-	if !s.cfg.RWArena.PublishLobby {
-		return nil, false
-	}
-	return s.liveArenaTransferPorts()
 }
 
 func (s *Server) liveArenaTransferPorts() ([]int, bool) {

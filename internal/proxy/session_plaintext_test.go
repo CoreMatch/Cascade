@@ -156,12 +156,16 @@ func TestProxyBindsRegisteredIdentityOverPlaintextBackend(t *testing.T) {
 	server.Directory().Start(ctx)
 	waitUntil(t, 3*time.Second, server.Ready)
 
-	clientPeer, clientProxy := net.Pipe()
-	sessionDone := make(chan struct{})
-	go func() {
-		server.handleConnection(ctx, clientProxy, "")
-		close(sessionDone)
-	}()
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	server.arenaTLS, _ = arenaProbeTLS(t)
+	server.arenaRollout = arenaRollout{negotiating: true, publishing: true}
+	go func() { _ = server.serveGame(ctx, listener, "") }()
+	clientPeer := arenaProbeDial(t, listener)
+	defer clientPeer.Close()
 
 	preregisterWriter := protocol.NewWriter()
 	if err := preregisterWriter.String("client"); err != nil {
@@ -186,6 +190,11 @@ func TestProxyBindsRegisteredIdentityOverPlaintextBackend(t *testing.T) {
 	}
 	if err := <-writeErr; err != nil {
 		t.Fatal(err)
+	}
+
+	server.WithdrawArenaLobby()
+	if stopped, active := server.StopArenaNegotiation(); !stopped || active != 0 {
+		t.Fatalf("stock session blocked drain: stopped=%t active=%d", stopped, active)
 	}
 
 	registerWriter := protocol.NewWriter()
@@ -271,11 +280,7 @@ func TestProxyBindsRegisteredIdentityOverPlaintextBackend(t *testing.T) {
 	}
 
 	_ = clientPeer.Close()
-	select {
-	case <-sessionDone:
-	case <-time.After(time.Second):
-		t.Fatal("proxy session did not close after client disconnect")
-	}
+	waitUntil(t, time.Second, func() bool { return server.connections.Load() == 0 })
 }
 
 // startJumpBackend starts a minimal plaintext fake backend (control + game) and

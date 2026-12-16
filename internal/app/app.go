@@ -121,7 +121,10 @@ func New(cfg config.Config, logger *log.Logger, sdkFS embed.FS) *App {
 		} else {
 			options = append(options, api.WithArenaLobby(verifier, settings.Principal, func() (api.ArenaLobbyProjection, error) {
 				observation, err := proxyServer.ArenaLobbyObservation()
-				ports, enhanced := proxyServer.ArenaPublishedTransferPorts()
+				ports, enhanced, published := proxyServer.ArenaLobbyRoutes()
+				if !published {
+					observation.State = "closed"
+				}
 				return api.ArenaLobbyProjection{
 					ArenaLobbyObservation: observation, Deployment: settings.Deployment, Lobby: settings.Lobby,
 					Enhanced: enhanced, TransferPorts: ports,
@@ -149,6 +152,19 @@ func New(cfg config.Config, logger *log.Logger, sdkFS embed.FS) *App {
 }
 
 var arenaLobbyID = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+
+func (a *App) WithdrawArenaLobby() {
+	a.proxyServer.WithdrawArenaLobby()
+	a.logger.Print("[arena] lobby withdrawn; enhanced transfers remain available while draining")
+}
+
+func (a *App) StopArenaNegotiation() {
+	if stopped, active := a.proxyServer.StopArenaNegotiation(); !stopped {
+		a.logger.Printf("[arena] negotiation still enabled; withdraw first and wait for %d active enhanced connections", active)
+		return
+	}
+	a.logger.Print("[arena] enhanced negotiation disabled")
+}
 
 func (a *App) Run(ctx context.Context) error {
 	defer a.pluginsHub.Close()

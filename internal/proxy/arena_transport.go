@@ -43,6 +43,11 @@ func newArenaTLS(cfg config.RWArenaConfig) (*tls.Config, error) {
 // preregistration starts with a big-endian bounded frame length, whose high
 // byte is at most 3, unlike the 0x16 of a TLS handshake record.
 func classifyArenaIngress(ctx context.Context, conn net.Conn, cfg *tls.Config, deadline time.Time) (net.Conn, bool, error) {
+	return classifyArenaIngressWithTLS(ctx, conn, func() *tls.Config { return cfg }, deadline)
+}
+
+// The boolean is true once a TLS handshake is reserved, including handshake failures.
+func classifyArenaIngressWithTLS(ctx context.Context, conn net.Conn, selectTLS func() *tls.Config, deadline time.Time) (net.Conn, bool, error) {
 	if err := conn.SetDeadline(deadline); err != nil {
 		return nil, false, err
 	}
@@ -62,6 +67,10 @@ func classifyArenaIngress(ctx context.Context, conn net.Conn, cfg *tls.Config, d
 		}
 		return stream, false, nil
 	case 0x16:
+		cfg := selectTLS()
+		if cfg == nil {
+			return nil, false, errors.New("enhanced negotiation disabled")
+		}
 		secure := tls.Server(stream, cfg)
 		if err := secure.HandshakeContext(ctx); err != nil {
 			return nil, true, err

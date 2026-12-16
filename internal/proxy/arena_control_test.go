@@ -135,7 +135,7 @@ func TestEnhancedArenaHandlerRegistersAndConsumesBeforeReady(t *testing.T) {
 	}, 1)
 	go func() {
 		admission, ok := handleEnhancedArenaConnection(t.Context(), serverConn, cfg, "", api,
-			func() ([]int, bool) { return arenaTransferPorts(cfg) })
+			func() ([]int, bool) { return arenaTransferPorts(cfg) }, func() bool { return true })
 		result <- struct {
 			admission *arenaAdmission
 			ok        bool
@@ -200,7 +200,7 @@ func TestEnhancedArenaHandlerFailsClosedWithoutArenaClient(t *testing.T) {
 	serverConn := arenaControlLocalConn{Conn: server, addr: &net.TCPAddr{Port: 5123}}
 	result := make(chan struct{})
 	go func() {
-		_, ok := handleEnhancedArenaConnection(t.Context(), serverConn, cfg, "", nil, nil)
+		_, ok := handleEnhancedArenaConnection(t.Context(), serverConn, cfg, "", nil, nil, func() bool { return true })
 		if ok {
 			t.Error("admission succeeded without Arena API")
 		}

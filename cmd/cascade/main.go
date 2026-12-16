@@ -23,6 +23,7 @@ func main() {
 	defer cancel()
 
 	application := app.New(cfg, logger, cascade.SDKFS)
+	defer listenArenaRollbackSignals(ctx, application)()
 	if err := application.Run(ctx); err != nil {
 		logger.Fatalf("server exited with error: %v", err)
 	}
