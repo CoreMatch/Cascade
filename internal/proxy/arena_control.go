@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -175,7 +176,7 @@ func validateArenaHello(hello arenaHello, conn net.Conn, cfg config.Config, forc
 		return "rw_selection_invalid"
 	}
 	if forcedBackendID == "" {
-		if hello.PreviousAttemptID != "" {
+		if hello.PreviousAttemptID != "" && arenaMainTransferPort(cfg) != local.Port {
 			return "rw_selection_invalid"
 		}
 		return ""
@@ -310,7 +311,13 @@ func newRWArenaAttempt() (auth.RWArenaAttempt, error) {
 
 func arenaTransferPorts(cfg config.Config) ([]int, bool) {
 	set := make(map[int]struct{})
+	if port := arenaMainTransferPort(cfg); port != 0 {
+		set[port] = struct{}{}
+	}
 	for _, backend := range cfg.Backends {
+		if backend.JumpPort > 65535 {
+			return nil, false
+		}
 		if backend.JumpPort > 0 {
 			set[backend.JumpPort] = struct{}{}
 		}
@@ -324,6 +331,18 @@ func arenaTransferPorts(cfg config.Config) ([]int, bool) {
 	}
 	sort.Ints(ports)
 	return ports, true
+}
+
+func arenaMainTransferPort(cfg config.Config) int {
+	_, portText, err := net.SplitHostPort(cfg.GameListenAddr)
+	if err != nil {
+		return 0
+	}
+	port, err := strconv.Atoi(portText)
+	if err != nil || port < 1 || port > 65535 {
+		return 0
+	}
+	return port
 }
 
 func arenaServiceErrorCode(err error) string {

@@ -66,6 +66,7 @@ func TestValidateArenaHelloBindsConfiguredSelection(t *testing.T) {
 	local := arenaControlLocalConn{Conn: nil, addr: &net.TCPAddr{Port: 5123}}
 	cfg := config.Config{
 		PublicGameHost: "cascade.example",
+		GameListenAddr: ":5123",
 		RWArena:        config.RWArenaConfig{Lobby: "avalon"},
 		Backends:       []config.BackendConfig{{ID: "backend-a", JumpPort: 5124}},
 	}
@@ -96,7 +97,16 @@ func TestValidateArenaHelloBindsConfiguredSelection(t *testing.T) {
 	if code := validateArenaHello(transfer, jumpConn, cfg, "backend-a"); code != "" {
 		t.Fatalf("valid jump transfer refused: %s", code)
 	}
-	if ports, ok := arenaTransferPorts(cfg); !ok || len(ports) != 1 || ports[0] != 5124 {
+	transfer.Port = 5123
+	if code := validateArenaHello(transfer, local, cfg, ""); code != "" {
+		t.Fatalf("valid return transfer refused: %s", code)
+	}
+	unconfigured := cfg
+	unconfigured.GameListenAddr = ":0"
+	if code := validateArenaHello(transfer, local, unconfigured, ""); code != "rw_selection_invalid" {
+		t.Fatalf("unconfigured main transfer was not rejected: %q", code)
+	}
+	if ports, ok := arenaTransferPorts(cfg); !ok || len(ports) != 2 || ports[0] != 5123 || ports[1] != 5124 {
 		t.Fatalf("unexpected transfer ports: %v, ok=%t", ports, ok)
 	}
 }
@@ -107,6 +117,7 @@ func TestEnhancedArenaHandlerRegistersAndConsumesBeforeReady(t *testing.T) {
 	defer client.Close()
 	cfg := config.Config{
 		PublicGameHost: "cascade.example",
+		GameListenAddr: ":5123",
 		RWArena:        config.RWArenaConfig{Lobby: "avalon"},
 		Backends:       []config.BackendConfig{{ID: "backend-a", JumpPort: 5124}},
 	}
@@ -165,7 +176,7 @@ func TestEnhancedArenaHandlerRegistersAndConsumesBeforeReady(t *testing.T) {
 		t.Fatal(err)
 	}
 	if ready.Version != 1 || ready.Type != "ready" || ready.AttemptID != challenge.AttemptID ||
-		len(ready.TransferPorts) != 1 || ready.TransferPorts[0] != 5124 {
+		len(ready.TransferPorts) != 2 || ready.TransferPorts[0] != 5123 || ready.TransferPorts[1] != 5124 {
 		t.Fatalf("unexpected ready frame: %+v", ready)
 	}
 	got := <-result
