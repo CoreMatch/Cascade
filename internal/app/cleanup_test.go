@@ -21,6 +21,15 @@ type fakeCleaner struct {
 	callTimes  []time.Time
 }
 
+type fakeRWArenaCleaner struct {
+	limits chan int
+}
+
+func (f *fakeRWArenaCleaner) PurgeRWArenaBindings(limit int) (int64, error) {
+	f.limits <- limit
+	return 3, nil
+}
+
 func (f *fakeCleaner) CleanupStaleProxyBindings() (int64, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -90,6 +99,30 @@ func TestBindingCleanupLoopRunsPeriodically(t *testing.T) {
 	}
 	if !strings.Contains(buf.String(), "removed 2 stale proxy binding(s)") {
 		t.Fatalf("expected removal log line, got: %s", buf.String())
+	}
+}
+
+func TestRWArenaBindingCleanupIsBoundedAndRunsImmediately(t *testing.T) {
+	cleaner := &fakeRWArenaCleaner{limits: make(chan int, 1)}
+	var buf bytes.Buffer
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		rwArenaBindingCleanupLoop(ctx, cleaner, time.Hour, log.New(&buf, "", 0))
+	}()
+	select {
+	case limit := <-cleaner.limits:
+		if limit != 256 {
+			t.Fatalf("cleanup limit = %d, want 256", limit)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("cleanup did not run immediately")
+	}
+	cancel()
+	<-done
+	if !strings.Contains(buf.String(), "removed 3 expired Arena RW binding record(s)") {
+		t.Fatalf("cleanup result was not recorded: %s", buf.String())
 	}
 }
 

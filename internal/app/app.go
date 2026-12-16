@@ -168,6 +168,7 @@ func (a *App) Run(ctx context.Context) error {
 	// Periodically delete guest bindings idle beyond the store's policy
 	// window; independent of the presence loop above.
 	go bindingCleanupLoop(ctx, a.db, bindingCleanupInterval, a.logger)
+	go rwArenaBindingCleanupLoop(ctx, a.db, rwArenaCleanupInterval, a.logger)
 
 	go func() {
 		a.logger.Printf("http listener started on %s", a.cfg.HTTPListenAddr)

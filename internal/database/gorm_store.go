@@ -81,7 +81,7 @@ func NewGORMStore(cfg DBConfig, appLogger *log.Logger) (*GORMStore, error) {
 
 	// Only fall back to AutoMigrate when the versioned migrations did not run.
 	if !migrated {
-		if err := db.AutoMigrate(&Player{}, &PlayerBinding{}); err != nil {
+		if err := db.AutoMigrate(&Player{}, &PlayerBinding{}, &RWArenaPendingBinding{}); err != nil {
 			return nil, fmt.Errorf("auto migrate: %w", err)
 		}
 	}

@@ -315,6 +315,13 @@ func (f *fakeStore) ClaimBinding(gameUUID, haUserUUID string) error {
 	return f.claimErr
 }
 
+func (f *fakeStore) SubmitRWArenaBinding(string, string, string, string, string, string) error {
+	return nil
+}
+func (f *fakeStore) ApplyRWArenaBindingDecision(string, string, string) (string, error) {
+	return "confirmed", nil
+}
+func (f *fakeStore) PurgeRWArenaBindings(int) (int64, error)   { return 0, nil }
 func (f *fakeStore) GetLang(string) (string, error)            { return "en", nil }
 func (f *fakeStore) SetLang(string, string) error              { return nil }
 func (f *fakeStore) CleanupStaleProxyBindings() (int64, error) { return 0, nil }

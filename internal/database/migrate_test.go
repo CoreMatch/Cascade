@@ -46,7 +46,7 @@ func TestRunMigrationsEmbeddedFromAnyDirectory(t *testing.T) {
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"players", "player_bindings", "schema_migrations"} {
+	for _, want := range []string{"players", "player_bindings", "rw_arena_pending_bindings", "schema_migrations"} {
 		if !tables[want] {
 			t.Fatalf("table %q was not created, got tables: %v", want, tables)
 		}

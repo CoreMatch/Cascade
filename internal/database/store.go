@@ -21,6 +21,17 @@ type Store interface {
 	// exists for the game UUID.
 	ClaimBinding(gameUUID, haUserUUID string) error
 
+	// SubmitRWArenaBinding records a short-lived, account-scoped first-use
+	// request. Repeating the exact attempt is idempotent.
+	SubmitRWArenaBinding(attemptID, coreUUID, launchID, deployment, gameUUID, gameName string) error
+
+	// ApplyRWArenaBindingDecision applies only the decision for the retained
+	// attempt and returns its durable terminal state.
+	ApplyRWArenaBindingDecision(attemptID, coreUUID, decision string) (string, error)
+
+	// PurgeRWArenaBindings removes a bounded number of expired correlations.
+	PurgeRWArenaBindings(limit int) (int64, error)
+
 	// GetLang returns the language preference for a player binding.
 	// Returns "en" if not found.
 	GetLang(gameUUID string) (string, error)
@@ -66,3 +77,20 @@ type PlayerBinding struct {
 
 // TableName overrides the table name for PlayerBinding.
 func (PlayerBinding) TableName() string { return "player_bindings" }
+
+// RWArenaPendingBinding retains only the short-lived correlation needed to
+// apply an authenticated Arena first-use decision to Cascade's durable owner.
+type RWArenaPendingBinding struct {
+	AttemptID  string    `gorm:"primaryKey;size:43"`
+	CoreUUID   string    `gorm:"not null;size:32"`
+	LaunchID   string    `gorm:"not null;size:43"`
+	Deployment string    `gorm:"not null;size:64;index"`
+	GameUUID   string    `gorm:"not null;size:255;index"`
+	GameName   string    `gorm:"not null;size:255"`
+	Decision   string    `gorm:"not null;size:16;default:pending"`
+	ExpiresAt  time.Time `gorm:"not null;index"`
+	PurgeAt    time.Time `gorm:"not null;index"`
+	CreatedAt  time.Time `gorm:"not null;autoCreateTime"`
+}
+
+func (RWArenaPendingBinding) TableName() string { return "rw_arena_pending_bindings" }
