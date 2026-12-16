@@ -180,7 +180,7 @@ func TestRWArenaMySQLDurability(t *testing.T) {
 		}
 		return base64.RawURLEncoding.EncodeToString(raw[:])
 	}
-	first, second, launch, game := randomID(), randomID(), randomID(), randomID()
+	first, second, launch, game := "A"+randomID()[1:], "A"+randomID()[1:], randomID(), randomID()
 	func() {
 		store := open()
 		defer store.Close()
@@ -195,6 +195,9 @@ func TestRWArenaMySQLDurability(t *testing.T) {
 	}()
 	store := open()
 	defer store.Close()
+	if _, err := store.ApplyRWArenaBindingDecision("a"+first[1:], testCoreA, "cancel"); !errors.Is(err, ErrRWArenaBindingUnknown) {
+		t.Fatalf("case-variant attempt ID matched another pending decision: %v", err)
+	}
 	type outcome struct {
 		attempt, core, state string
 		err                  error

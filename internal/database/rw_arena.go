@@ -84,6 +84,10 @@ func (s *GORMStore) ApplyRWArenaBindingDecision(attemptID, coreUUID, decision st
 		if err != nil {
 			return err
 		}
+		// MySQL's default collation can match a differently cased opaque ID.
+		if pending.AttemptID != attemptID {
+			return ErrRWArenaBindingUnknown
+		}
 		if pending.CoreUUID != coreUUID {
 			return ErrRWArenaBindingConflict
 		}
