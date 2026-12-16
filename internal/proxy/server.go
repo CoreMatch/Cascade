@@ -259,6 +259,10 @@ func (s *Server) Rooms() []backend.Room {
 
 func (s *Server) BackendStatuses() []backend.Status { return s.directory.Statuses() }
 
+func (s *Server) ArenaLobbyObservation() (backend.ArenaLobbyObservation, error) {
+	return s.directory.ArenaLobbyObservation(s.cfg.DefaultBackendID, s.cfg.RWArena.Room, time.Now().UTC())
+}
+
 func (s *Server) DefaultBackend() (*backend.Client, error) { return s.directory.Default() }
 
 func (s *Server) BackendForRoom(code string) (*backend.Client, error) {

@@ -23,6 +23,7 @@ type ProxyOption func(*proxyOptions)
 type proxyOptions struct {
 	competition       CompetitionService
 	competitionTokens []config.CompetitionTokenConfig
+	arenaLobby        arenaLobbyOptions
 }
 
 // WithCompetition mounts the /api/competition control plane. An empty token

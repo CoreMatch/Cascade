@@ -126,6 +126,7 @@ func ProxyRouter(server ProxyService, authClient *auth.Client, db database.Store
 		forwardRoom(c, server, http.MethodGet, c.Param("code"), "/players", nil)
 	})
 
+	engine.GET("/api/rw/lobby-projection", options.arenaLobby.read)
 	registerCompetitionRoutes(engine, options.competition, options.competitionTokens)
 	registerAccountRoutes(engine, authClient, db)
 	registerInternalRoutes(engine, authClient, db)

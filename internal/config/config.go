@@ -75,6 +75,13 @@ type RWArenaConfig struct {
 	Enabled     bool   `yaml:"enabled"`
 	Certificate string `yaml:"certificate"`
 	PrivateKey  string `yaml:"private_key"`
+	Deployment  string `yaml:"deployment_id"`
+	Lobby       string `yaml:"lobby_id"`
+	Room        string `yaml:"default_room_code"`
+	Resource    string `yaml:"resource"`
+	Principal   string `yaml:"arena_client_id"`
+	VerifierID  string `yaml:"verifier_client_id"`
+	VerifierKey string `yaml:"-" json:"-"`
 }
 
 type BackendConfig struct {
@@ -386,6 +393,9 @@ func fileConfigToConfig(fc fileConfig) Config {
 // applyEnvOverrides overlays environment variable values onto the config.
 // Env vars always take precedence over file values.
 func applyEnvOverrides(cfg *Config) {
+	if v, ok := lookupEnv("RWGIN_RW_ARENA_VERIFIER_SECRET"); ok {
+		cfg.RWArena.VerifierKey = v
+	}
 	if v, ok := lookupEnv("RWGIN_GAME_ADDR"); ok {
 		cfg.GameListenAddr = v
 	}

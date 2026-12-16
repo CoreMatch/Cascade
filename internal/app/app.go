@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"time"
 
 	"cascade/internal/api"
@@ -108,9 +109,27 @@ func New(cfg config.Config, logger *log.Logger, sdkFS embed.FS) *App {
 	if err != nil {
 		logger.Fatalf("failed to initialize proxy: %v", err)
 	}
+	options := []api.ProxyOption{api.WithCompetition(proxyServer, cfg.Competition.Tokens)}
+	if settings := cfg.RWArena; settings.Resource != "" || settings.Deployment != "" || settings.Lobby != "" ||
+		settings.Room != "" || settings.Principal != "" || settings.VerifierID != "" || settings.VerifierKey != "" {
+		verifier, err := auth.NewArenaServiceVerifier(cfg.HRPAuthURL, settings.Resource, settings.VerifierID, settings.VerifierKey)
+		if err != nil || settings.Principal == "" || settings.Principal == settings.VerifierID ||
+			!arenaLobbyID.MatchString(settings.Lobby) || len(settings.Deployment) < 1 || len(settings.Deployment) > 64 ||
+			len(cfg.DefaultBackendID) > 64 || settings.Room == "" {
+			logger.Print("[startup] Arena RW lobby projection disabled: incomplete or invalid configuration")
+		} else {
+			options = append(options, api.WithArenaLobby(verifier, settings.Principal, func() (api.ArenaLobbyProjection, error) {
+				observation, err := proxyServer.ArenaLobbyObservation()
+				// No advertisement until the authorization and transfer paths are active.
+				return api.ArenaLobbyProjection{
+					ArenaLobbyObservation: observation, Deployment: settings.Deployment, Lobby: settings.Lobby,
+				}, err
+			}))
+		}
+	}
 	httpServer := &http.Server{
 		Addr:    cfg.HTTPListenAddr,
-		Handler: api.ProxyRouter(proxyServer, authClient, db, api.WithCompetition(proxyServer, cfg.Competition.Tokens)),
+		Handler: api.ProxyRouter(proxyServer, authClient, db, options...),
 	}
 
 	return &App{
@@ -125,6 +144,8 @@ func New(cfg config.Config, logger *log.Logger, sdkFS embed.FS) *App {
 		sdkFS:       sdkFS,
 	}
 }
+
+var arenaLobbyID = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
 func (a *App) Run(ctx context.Context) error {
 	defer a.pluginsHub.Close()
