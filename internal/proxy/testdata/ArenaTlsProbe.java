@@ -2,6 +2,7 @@ import java.io.FileInputStream;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.security.KeyStore;
+import java.security.cert.CertificateException;
 import java.security.cert.CertificateFactory;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLHandshakeException;
@@ -9,11 +10,11 @@ import javax.net.ssl.SSLParameters;
 import javax.net.ssl.SSLSocket;
 import javax.net.ssl.TrustManagerFactory;
 
-/** With no test certificate argument, use the JVM's original trust store. */
+/** Omit the fifth-argument mode, or supply "-", to use the JVM's original trust store. */
 public final class ArenaTlsProbe {
     public static void main(String[] args) throws Exception {
         SSLContext context = SSLContext.getDefault();
-        if (args.length == 5) {
+        if (args.length == 5 && !"-".equals(args[3])) {
             KeyStore roots = KeyStore.getInstance(KeyStore.getDefaultType());
             roots.load(null, null);
             try (FileInputStream input = new FileInputStream(args[3])) {
@@ -39,7 +40,11 @@ public final class ArenaTlsProbe {
                     tls.startHandshake();
                 } catch (SSLHandshakeException e) {
                     if (reject) {
-                        return;
+                        for (Throwable cause = e; cause != null; cause = cause.getCause()) {
+                            if (cause instanceof CertificateException) {
+                                return;
+                            }
+                        }
                     }
                     throw e;
                 }

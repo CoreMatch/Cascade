@@ -197,11 +197,11 @@ func TestArenaTransportProbeBundledJVM(t *testing.T) {
 	if out, err := javac.CombinedOutput(); err != nil {
 		t.Fatalf("compile JVM probe: %v\n%s", err, out)
 	}
-	serverTLS, _ := arenaProbeTLS(t)
+	serverTLS, root := arenaProbeTLSChain(t)
 	// Force TLS 1.2 to match the shipped Java 8u131 client.
 	serverTLS.MaxVersion = tls.VersionTLS12
-	path := filepath.Join(work, "test.der")
-	if err := os.WriteFile(path, serverTLS.Certificates[0].Certificate[0], 0600); err != nil {
+	path := filepath.Join(work, "root.der")
+	if err := os.WriteFile(path, root, 0600); err != nil {
 		t.Fatal(err)
 	}
 	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
@@ -210,10 +210,22 @@ func TestArenaTransportProbeBundledJVM(t *testing.T) {
 	}
 	defer listener.Close()
 	port := fmt.Sprint(listener.Addr().(*net.TCPAddr).Port)
-	for _, tc := range []struct{ host, outcome string }{
-		{"lobby.example.invalid", "accept"}, {"other.example.invalid", "reject"},
+	for _, tc := range []struct {
+		name, host, trust string
+		accept, omitChain bool
+	}{
+		{name: "complete-chain", host: "lobby.example.invalid", trust: path, accept: true},
+		{name: "wrong-hostname", host: "other.example.invalid", trust: path},
+		{name: "missing-intermediate", host: "lobby.example.invalid", trust: path, omitChain: true},
+		{name: "unchanged-JVM-trust-store", host: "lobby.example.invalid", trust: "-"},
 	} {
-		t.Run(tc.outcome, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := serverTLS.Clone()
+			if tc.omitChain {
+				leaf := serverTLS.Certificates[0]
+				leaf.Certificate = leaf.Certificate[:1]
+				cfg.Certificates = []tls.Certificate{leaf}
+			}
 			result := make(chan error, 1)
 			if err := listener.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
 				t.Fatal(err)
@@ -222,21 +234,71 @@ func TestArenaTransportProbeBundledJVM(t *testing.T) {
 				conn, err := listener.Accept()
 				if err == nil {
 					defer conn.Close()
-					_, err = arenaProbeTransport(t.Context(), conn, serverTLS)
+					_, err = arenaProbeTransport(t.Context(), conn, cfg)
 				}
 				result <- err
 			}()
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
+			outcome := "reject"
+			if tc.accept {
+				outcome = "accept"
+			}
 			java := exec.CommandContext(ctx, filepath.Join(game, "jvm-linux", "bin", "java"),
-				"-cp", work, "ArenaTlsProbe", "127.0.0.1", port, tc.host, path, tc.outcome)
+				"-cp", work, "ArenaTlsProbe", "127.0.0.1", port, tc.host, tc.trust, outcome)
 			out, javaErr := java.CombinedOutput()
 			serverErr := <-result
-			if javaErr != nil || (serverErr == nil) != (tc.outcome == "accept") {
+			if javaErr != nil || (serverErr == nil) != tc.accept {
 				t.Fatalf("JVM: %v\n%s\nserver: %v", javaErr, out, serverErr)
 			}
 		})
 	}
+}
+
+func arenaProbeTLSChain(t *testing.T) (*tls.Config, []byte) {
+	t.Helper()
+	issue := func(serial int64, name string, ca bool, parent *x509.Certificate, signer *ecdsa.PrivateKey) (*x509.Certificate, *ecdsa.PrivateKey) {
+		t.Helper()
+		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now()
+		cert := &x509.Certificate{
+			SerialNumber:          big.NewInt(serial),
+			Subject:               pkix.Name{CommonName: name},
+			NotBefore:             now.Add(-time.Minute),
+			NotAfter:              now.Add(time.Hour),
+			BasicConstraintsValid: true,
+			IsCA:                  ca,
+			KeyUsage:              x509.KeyUsageDigitalSignature,
+		}
+		if ca {
+			cert.KeyUsage |= x509.KeyUsageCertSign
+		} else {
+			cert.DNSNames = []string{name}
+			cert.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}
+		}
+		if parent == nil {
+			parent, signer = cert, key
+		}
+		der, err := x509.CreateCertificate(rand.Reader, cert, parent, &key.PublicKey, signer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		parsed, err := x509.ParseCertificate(der)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return parsed, key
+	}
+	root, rootKey := issue(1, "Arena Test Root", true, nil, nil)
+	intermediate, intermediateKey := issue(2, "Arena Test Intermediate", true, root, rootKey)
+	leaf, leafKey := issue(3, "lobby.example.invalid", false, intermediate, intermediateKey)
+	return &tls.Config{
+		MinVersion:   tls.VersionTLS12,
+		Certificates: []tls.Certificate{{Certificate: [][]byte{leaf.Raw, intermediate.Raw}, PrivateKey: leafKey}},
+	}, root.Raw
 }
 
 type arenaProbeFragmented struct{ net.Conn }
