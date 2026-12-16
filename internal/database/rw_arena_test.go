@@ -1,8 +1,13 @@
 package database
 
 import (
+	"crypto/rand"
+	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
+	"log"
+	"os"
 	"sync"
 	"testing"
 	"time"
@@ -147,6 +152,94 @@ func TestRWArenaConcurrentSameOwnerDecisionsConverge(t *testing.T) {
 	binding, err := store.GetBindingByGameUUID("same-owner-uuid")
 	if err != nil || binding == nil || binding.HAUserUUID != testCoreA || binding.CBH != 1 {
 		t.Fatalf("same-owner confirmations did not converge: (%+v, %v)", binding, err)
+	}
+}
+
+func TestRWArenaMySQLDurability(t *testing.T) {
+	dsn := os.Getenv("CASCADE_RW_TEST_MYSQL_DSN")
+	if dsn == "" {
+		t.Skip("set CASCADE_RW_TEST_MYSQL_DSN to a disposable MySQL database (parseTime=true)")
+	}
+	logger := log.New(io.Discard, "", 0)
+	if err := RunMigrationsForDB("mysql", dsn, logger); err != nil {
+		t.Fatalf("run versioned migrations: %v", err)
+	}
+	cfg := DBConfig{Type: "mysql", DSN: dsn}
+	open := func() *GORMStore {
+		t.Helper()
+		store, err := NewGORMStore(cfg, logger)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return store
+	}
+	randomID := func() string {
+		var raw [32]byte
+		if _, err := rand.Read(raw[:]); err != nil {
+			t.Fatal(err)
+		}
+		return base64.RawURLEncoding.EncodeToString(raw[:])
+	}
+	first, second, launch, game := randomID(), randomID(), randomID(), randomID()
+	func() {
+		store := open()
+		defer store.Close()
+		if err := store.CreateProxyBinding(game, "Guest"); err != nil {
+			t.Fatal(err)
+		}
+		for attempt, core := range map[string]string{first: testCoreA, second: testCoreB} {
+			if err := store.SubmitRWArenaBinding(attempt, core, launch, "mysql-test", game, "Player"); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}()
+	store := open()
+	defer store.Close()
+	type outcome struct {
+		attempt, core, state string
+		err                  error
+	}
+	start := make(chan struct{})
+	results := make(chan outcome, 2)
+	for attempt, core := range map[string]string{first: testCoreA, second: testCoreB} {
+		go func() {
+			<-start
+			state, err := store.ApplyRWArenaBindingDecision(attempt, core, "confirm")
+			results <- outcome{attempt, core, state, err}
+		}()
+	}
+	close(start)
+	var winner outcome
+	conflicts := 0
+	for range 2 {
+		result := <-results
+		switch {
+		case result.err == nil && result.state == "confirmed":
+			winner = result
+		case errors.Is(result.err, ErrRWArenaBindingConflict):
+			conflicts++
+		default:
+			t.Fatalf("unexpected confirmation state %q: %v", result.state, result.err)
+		}
+	}
+	if winner.core == "" || conflicts != 1 {
+		t.Fatal("competing confirmations did not select exactly one owner")
+	}
+	fresh := open()
+	defer fresh.Close()
+	if state, err := fresh.ApplyRWArenaBindingDecision(winner.attempt, winner.core, "confirm"); state != "confirmed" || err != nil {
+		t.Fatalf("durable confirmation replay = (%q, %v)", state, err)
+	}
+	if err := fresh.db.Model(&RWArenaPendingBinding{}).Where("attempt_id IN ?", []string{first, second}).
+		Update("purge_at", time.Now().UTC().Add(-time.Second)).Error; err != nil {
+		t.Fatal(err)
+	}
+	if deleted, err := fresh.PurgeRWArenaBindings(256); deleted != 2 || err != nil {
+		t.Fatalf("purge pending records = (%d, %v)", deleted, err)
+	}
+	binding, err := fresh.GetBindingByGameUUID(game)
+	if err != nil || binding == nil || binding.HAUserUUID != winner.core || binding.CBH != 1 || binding.QuickAuth {
+		t.Fatalf("confirmed owner did not survive purge: (%+v, %v)", binding, err)
 	}
 }
 
