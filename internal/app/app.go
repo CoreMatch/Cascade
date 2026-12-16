@@ -111,11 +111,12 @@ func New(cfg config.Config, logger *log.Logger, sdkFS embed.FS) *App {
 	}
 	options := []api.ProxyOption{api.WithCompetition(proxyServer, cfg.Competition.Tokens)}
 	if settings := cfg.RWArena; settings.Resource != "" || settings.Deployment != "" || settings.Lobby != "" ||
-		settings.Room != "" || settings.Principal != "" || settings.VerifierID != "" || settings.VerifierKey != "" {
+		settings.Room != "" || settings.APIURL != "" || settings.Principal != "" || settings.ServiceKey != "" ||
+		settings.VerifierID != "" || settings.VerifierKey != "" {
 		verifier, err := auth.NewArenaServiceVerifier(cfg.HRPAuthURL, settings.Resource, settings.VerifierID, settings.VerifierKey)
 		if err != nil || settings.Principal == "" || settings.Principal == settings.VerifierID ||
 			!arenaLobbyID.MatchString(settings.Lobby) || len(settings.Deployment) < 1 || len(settings.Deployment) > 64 ||
-			len(cfg.DefaultBackendID) > 64 || settings.Room == "" {
+			len(cfg.DefaultBackendID) > 64 || settings.Room == "" || settings.APIURL == "" || settings.ServiceKey == "" {
 			logger.Print("[startup] Arena RW lobby projection disabled: incomplete or invalid configuration")
 		} else {
 			options = append(options, api.WithArenaLobby(verifier, settings.Principal, func() (api.ArenaLobbyProjection, error) {

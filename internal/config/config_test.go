@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -119,5 +120,22 @@ func TestLoadConfigDefaultsLobbyChooser(t *testing.T) {
 	existing, err := loadConfigFile(path)
 	if err != nil || !existing.LobbyRoomChooser {
 		t.Fatalf("v3 config without a chooser setting must load the default: %v", err)
+	}
+}
+
+func TestArenaServiceCredentialsComeOnlyFromEnvironmentAndAreNotSerialized(t *testing.T) {
+	t.Setenv("RWGIN_RW_ARENA_CLIENT_SECRET", "outbound-secret")
+	t.Setenv("RWGIN_RW_ARENA_VERIFIER_SECRET", "verification-secret")
+	cfg := Config{}
+	applyEnvOverrides(&cfg)
+	if cfg.RWArena.ServiceKey != "outbound-secret" || cfg.RWArena.VerifierKey != "verification-secret" {
+		t.Fatal("Arena service credentials were not loaded from their dedicated environment variables")
+	}
+	serialized, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(serialized), "outbound-secret") || strings.Contains(string(serialized), "verification-secret") {
+		t.Fatal("Arena service secret appeared in serialized configuration")
 	}
 }

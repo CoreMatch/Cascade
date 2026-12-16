@@ -49,6 +49,7 @@ type Server struct {
 	hosted      *hostedLobby
 	competition *competitionService
 	arenaTLS    *tls.Config
+	arenaAPI    *auth.RWArenaClient
 	connections atomic.Int32
 }
 
@@ -73,10 +74,20 @@ func NewServer(cfg config.Config, logger *log.Logger, db database.Store, rdb *re
 	if err != nil {
 		return nil, err
 	}
+	var arenaAPI *auth.RWArenaClient
+	if cfg.RWArena.Enabled {
+		arenaAPI, err = auth.NewRWArenaClient(
+			cfg.RWArena.APIURL, cfg.HRPAuthURL, cfg.RWArena.Resource,
+			cfg.RWArena.Principal, cfg.RWArena.ServiceKey,
+		)
+		if err != nil {
+			return nil, fmt.Errorf("configure rw_arena authorization client: %w", err)
+		}
+	}
 	server := &Server{
 		cfg: cfg, logger: logger, db: db, rdb: cache, auth: authClient,
 		directory: directory, signer: signer, mcaRouter: router, plugins: plugins,
-		arenaTLS: arenaTLS,
+		arenaTLS: arenaTLS, arenaAPI: arenaAPI,
 	}
 	if err := server.validate(); err != nil {
 		return nil, err
