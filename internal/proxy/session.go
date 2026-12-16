@@ -98,10 +98,7 @@ func (s *session) run(ctx context.Context) {
 	if s.hostedEntry != nil && s.bound.Load() && ctx.Err() == nil {
 		_ = s.writeHostedReconnect(s.server.hosted.lobbyAddress)
 	}
-	if firstErr != nil {
-		s.server.logger.Printf("[proxy] session %s (backend %s, player %s) ended: %v",
-			s.sessionID, s.backendClient.ID, s.playerID, firstErr)
-	}
+	s.logSessionEnd(firstErr)
 	cancel()
 	_ = s.client.Close()
 	_ = s.backend.Close()
@@ -283,8 +280,10 @@ func (s *session) bindArenaPlayer(ctx context.Context, name, gameUUID string) er
 	); err != nil {
 		return fmt.Errorf("submit Arena first-use binding: %w", err)
 	}
-	return errors.New("Arena first-use binding requires account confirmation")
+	return errArenaConsentRequired
 }
+
+var errArenaConsentRequired = errors.New("Arena first-use binding requires account confirmation")
 
 func (s *session) authCacheCurrent() bool {
 	if s.arenaVerified.Load() {
@@ -297,10 +296,31 @@ func (s *session) authCacheCurrent() bool {
 	return active && uuid == s.haUserUUID
 }
 
-// logBindFailure records why a player's identity binding failed. Only the
-// session ID, target backend, and an error summary are logged; the JWT,
-// player identity fields, and key material must never appear here.
+func (s *session) logSessionEnd(err error) {
+	if err == nil {
+		return
+	}
+	if s.arenaAdmission != nil {
+		s.server.logger.Printf("[arena] session ended: session=%s backend=%s registered=%t",
+			s.sessionID, s.backendClient.ID, s.bound.Load())
+		return
+	}
+	s.server.logger.Printf("[proxy] session %s (backend %s, player %s) ended: %v",
+		s.sessionID, s.backendClient.ID, s.playerID, err)
+}
+
+// Enhanced binding errors can contain untrusted backend or storage details.
+// Log only a fixed outcome and the unrelated backend session correlation.
 func (s *session) logBindFailure(err error) {
+	if s.arenaAdmission != nil {
+		outcome := "refused"
+		if errors.Is(err, errArenaConsentRequired) {
+			outcome = "consent_required"
+		}
+		s.server.logger.Printf("[arena] identity binding stopped: session=%s backend=%s outcome=%s",
+			s.sessionID, s.backendClient.ID, outcome)
+		return
+	}
 	var apiErr *backend.APIError
 	if errors.As(err, &apiErr) {
 		detail := apiErr.Message

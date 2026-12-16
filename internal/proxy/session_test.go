@@ -131,6 +131,31 @@ func TestBindFailureLogCarriesDiagnostics(t *testing.T) {
 	}
 }
 
+func TestEnhancedSessionLogsOnlyRedactedOutcomes(t *testing.T) {
+	var buf bytes.Buffer
+	sess := &session{
+		server: &Server{logger: log.New(&buf, "", 0)}, backendClient: &backend.Client{ID: "backend-a"},
+		sessionID: "backend-session", arenaAdmission: &arenaAdmission{},
+		playerID: "private-player-id", playerName: "private-player-name",
+	}
+	failure := fmt.Errorf("bind: %w", &backend.APIError{
+		Status: http.StatusBadGateway, Code: "private-upstream-code", Message: "private-upstream-detail",
+	})
+	sess.logBindFailure(failure)
+	sess.logBindFailure(errArenaConsentRequired)
+	sess.logSessionEnd(failure)
+	sess.logMatchRoute("query_failed", "player=%s error=%v", sess.playerID, failure)
+	line := buf.String()
+	if strings.Contains(line, "private-") {
+		t.Fatalf("enhanced log included private data: %s", line)
+	}
+	for _, want := range []string{"backend-session", "backend-a", "outcome=refused", "outcome=consent_required", "registered=false", "outcome=query_failed"} {
+		if !strings.Contains(line, want) {
+			t.Errorf("enhanced log missing %q: %s", want, line)
+		}
+	}
+}
+
 // fakeAuthCache is a test double for the Redis auth-state cache.
 type fakeAuthCache struct {
 	uuid string

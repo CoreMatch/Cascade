@@ -147,38 +147,45 @@ func (s *session) runMatchRoute(ctx context.Context, router matchRouter, locale 
 		return
 	}
 	if err != nil {
-		s.server.logger.Printf("[mca] WARN session %s player %s: assignment query failed, staying in lobby: %v",
+		s.logMatchRoute("query_failed", "[mca] WARN session %s player %s: assignment query failed, staying in lobby: %v",
 			s.sessionID, s.playerID, err)
 		return
 	}
 	s.applyMatchDecision(decision, locale)
 }
 
+func (s *session) logMatchRoute(outcome, stockFormat string, stockArgs ...any) {
+	if s.arenaAdmission != nil {
+		s.server.logger.Printf("[arena] match route: session=%s outcome=%s", s.sessionID, outcome)
+		return
+	}
+	s.server.logger.Printf(stockFormat, stockArgs...)
+}
+
 // applyMatchDecision maps a decision to log lines, an optional player message
 // and (only for OutcomeRoute) the actual steering. Every outcome answers the
 // operational question "why was this player (not) sent where".
 func (s *session) applyMatchDecision(d mcacascade.Decision, locale string) {
-	logger := s.server.logger
 	switch d.Outcome {
 	case mcacascade.OutcomeNoAssignment:
-		logger.Printf("[mca] session %s player %s: no assignment, staying in lobby",
+		s.logMatchRoute("no_assignment", "[mca] session %s player %s: no assignment, staying in lobby",
 			s.sessionID, s.playerID)
 	case mcacascade.OutcomeNoRoom:
-		logger.Printf("[mca] session %s player %s: no room available (reason=%s), staying in lobby",
+		s.logMatchRoute("no_room", "[mca] session %s player %s: no room available (reason=%s), staying in lobby",
 			s.sessionID, s.playerID, d.Reason)
 		s.reply(i18n.T(locale, "msg.route_no_room"))
 	case mcacascade.OutcomeNoJoinTarget:
-		logger.Printf("[mca] WARN session %s player %s: group %d (%s) carries no join_target, staying in lobby",
+		s.logMatchRoute("no_target", "[mca] WARN session %s player %s: group %d (%s) carries no join_target, staying in lobby",
 			s.sessionID, s.playerID, d.GroupID, d.MatchType)
 		s.reply(i18n.T(locale, "msg.route_no_target"))
 	case mcacascade.OutcomeUnknownTarget:
-		logger.Printf("[mca] WARN session %s player %s: join_target %s not in mapping, staying in lobby",
+		s.logMatchRoute("unknown_target", "[mca] WARN session %s player %s: join_target %s not in mapping, staying in lobby",
 			s.sessionID, s.playerID, d.JoinTarget)
 		s.reply(i18n.T(locale, "msg.route_unknown_target"))
 	case mcacascade.OutcomeRoute:
 		s.routeWithAdmission(d, locale)
 	default:
-		logger.Printf("[mca] WARN session %s player %s: unknown outcome %v, staying in lobby",
+		s.logMatchRoute("unknown_decision", "[mca] WARN session %s player %s: unknown outcome %v, staying in lobby",
 			s.sessionID, s.playerID, d.Outcome)
 	}
 }
@@ -198,7 +205,7 @@ func (s *session) routeWithAdmission(d mcacascade.Decision, locale string) {
 			TeamID:     d.TeamID,
 		})
 		if !verdict.Allowed {
-			s.server.logger.Printf("[mca] session %s player %s: route to %s vetoed by plugin %s (%s), staying in lobby",
+			s.logMatchRoute("plugin_veto", "[mca] session %s player %s: route to %s vetoed by plugin %s (%s), staying in lobby",
 				s.sessionID, s.playerID, d.BackendID, verdict.Plugin, verdict.Reason)
 			s.reply(i18n.T(locale, "msg.route_denied", verdict.Reason))
 			return
@@ -213,28 +220,27 @@ func (s *session) routeWithAdmission(d mcacascade.Decision, locale string) {
 // backend's real address. Each failed gate keeps the player in the lobby
 // with a readable message.
 func (s *session) routeToBackend(d mcacascade.Decision, locale string) {
-	logger := s.server.logger
 	backendID := d.BackendID
 	if backendID == s.backendClient.ID {
-		logger.Printf("[mca] session %s player %s: already on target backend %s, no jump needed",
+		s.logMatchRoute("already_on_target", "[mca] session %s player %s: already on target backend %s, no jump needed",
 			s.sessionID, s.playerID, backendID)
 		return
 	}
 	if !s.server.directory.BackendHealthy(backendID) {
-		logger.Printf("[mca] WARN session %s player %s: target backend %s not healthy, staying in lobby",
+		s.logMatchRoute("target_unhealthy", "[mca] WARN session %s player %s: target backend %s not healthy, staying in lobby",
 			s.sessionID, s.playerID, backendID)
 		s.reply(i18n.T(locale, "msg.route_target_unready"))
 		return
 	}
 	jumpPort := s.server.jumpPortFor(backendID)
 	if jumpPort <= 0 {
-		logger.Printf("[mca] WARN session %s player %s: target backend %s has no jump_port, staying in lobby",
+		s.logMatchRoute("no_jump_port", "[mca] WARN session %s player %s: target backend %s has no jump_port, staying in lobby",
 			s.sessionID, s.playerID, backendID)
 		s.reply(i18n.T(locale, "msg.route_no_jump"))
 		return
 	}
 	if strings.TrimSpace(s.server.cfg.PublicGameHost) == "" {
-		logger.Printf("[mca] WARN session %s player %s: public_game_host not configured, staying in lobby",
+		s.logMatchRoute("no_public_host", "[mca] WARN session %s player %s: public_game_host not configured, staying in lobby",
 			s.sessionID, s.playerID)
 		s.reply(i18n.T(locale, "msg.jump_disabled"))
 		return
@@ -243,7 +249,7 @@ func (s *session) routeToBackend(d mcacascade.Decision, locale string) {
 		return
 	}
 	target := fmt.Sprintf("%s:%d", s.server.cfg.PublicGameHost, jumpPort)
-	logger.Printf("[mca] session %s player %s: routing to backend %s (group=%d match=%s team=%s) via %s",
+	s.logMatchRoute("redirect_requested", "[mca] session %s player %s: routing to backend %s (group=%d match=%s team=%s) via %s",
 		s.sessionID, s.playerID, backendID, d.GroupID, d.MatchType, d.TeamID, target)
 	s.reply(i18n.T(locale, "msg.route_ok"))
 	packet := protocol.EncodeReconnect(target)
