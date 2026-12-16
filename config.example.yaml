@@ -18,9 +18,12 @@ game_listen_addr: ":5123"        # 游戏 TCP 监听地址（RW 客户端连入�
 #   default_room_code: "LOBBY"
 #   resource: "https://cascade-admin.example.invalid/rw"
 #   arena_client_id: "arena-to-cascade-a"
+#   authorization_resource: "https://arena.example.invalid/rw"
+#   authorization_client_id: "cascade-a-to-arena"
 #   verifier_client_id: "cascade-a-verifier"
-# Service credentials are read only from RWGIN_RW_ARENA_CLIENT_SECRET and
-# RWGIN_RW_ARENA_VERIFIER_SECRET respectively. Keep Enhanced disabled until
+# The authorization and verifier secrets are read only from
+# RWGIN_RW_ARENA_CLIENT_SECRET and RWGIN_RW_ARENA_VERIFIER_SECRET respectively.
+# Keep Enhanced disabled until
 # challenge, binding, and transfer admission paths are fully configured.
 http_listen_addr: ":8080"        # 管理/门面 HTTP 监听地址
 

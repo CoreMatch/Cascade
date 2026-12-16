@@ -139,3 +139,28 @@ func TestArenaServiceCredentialsComeOnlyFromEnvironmentAndAreNotSerialized(t *te
 		t.Fatal("Arena service secret appeared in serialized configuration")
 	}
 }
+
+func TestArenaServiceDirectionsLoadIndependentIdentities(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	data := []byte(`version: 3
+rw_arena:
+  resource: "https://cascade.example/rw"
+  arena_client_id: "arena-to-cascade"
+  authorization_resource: "https://arena.example/rw"
+  authorization_client_id: "cascade-to-arena"
+  verifier_client_id: "cascade-verifier"
+`)
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := loadConfigFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rw := cfg.RWArena
+	if rw.Resource != "https://cascade.example/rw" || rw.Principal != "arena-to-cascade" ||
+		rw.AuthorizationResource != "https://arena.example/rw" || rw.AuthorizationClientID != "cascade-to-arena" ||
+		rw.VerifierID != "cascade-verifier" || rw.Enabled || rw.PublishLobby {
+		t.Fatal("Arena OAuth directions must stay separate without enabling publication or admission")
+	}
+}

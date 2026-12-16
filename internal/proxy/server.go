@@ -84,10 +84,16 @@ func NewServer(cfg config.Config, logger *log.Logger, db database.Store, rdb *re
 		return nil, err
 	}
 	var arenaAPI *auth.RWArenaClient
-	if cfg.RWArena.Enabled {
+	if settings := cfg.RWArena; settings.Enabled {
+		if !auth.ValidArenaResource(settings.Resource) || settings.Resource == settings.AuthorizationResource ||
+			settings.Principal == "" || settings.VerifierID == "" || settings.VerifierKey == "" ||
+			settings.Principal == settings.AuthorizationClientID || settings.Principal == settings.VerifierID ||
+			settings.AuthorizationClientID == settings.VerifierID {
+			return nil, fmt.Errorf("configure rw_arena: independent management, authorization and verifier credentials are required")
+		}
 		arenaAPI, err = auth.NewRWArenaClient(
-			cfg.RWArena.APIURL, cfg.HRPAuthURL, cfg.RWArena.Resource,
-			cfg.RWArena.Principal, cfg.RWArena.ServiceKey,
+			settings.APIURL, cfg.HRPAuthURL, settings.AuthorizationResource,
+			settings.AuthorizationClientID, settings.ServiceKey,
 		)
 		if err != nil {
 			return nil, fmt.Errorf("configure rw_arena authorization client: %w", err)
