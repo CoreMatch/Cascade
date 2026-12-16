@@ -185,9 +185,12 @@ func (s *Server) serveGame(ctx context.Context, ln net.Listener, forcedBackendID
 		if s.arenaTLS != nil {
 			deadline := time.Now().Add(arenaIngressTimeout)
 			stream, enhanced, err := classifyArenaIngress(ctx, conn, s.arenaTLS, deadline)
-			// Enhanced admission stays closed until a verified Arena grant can
-			// be associated with this exact socket.
-			if err != nil || enhanced || ctx.Err() != nil {
+			if err != nil || ctx.Err() != nil {
+				_ = conn.Close()
+				return
+			}
+			if enhanced {
+				handleEnhancedArenaConnection(ctx, stream, s.cfg, forcedBackendID)
 				_ = conn.Close()
 				return
 			}
