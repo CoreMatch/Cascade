@@ -265,9 +265,6 @@ func (s *session) bindArenaPlayer(ctx context.Context, name, gameUUID string) er
 		}
 		s.haUserUUID, s.authenticated = admission.grant.CoreUUID, true
 		s.arenaVerified.Store(true)
-		if s.server.rdb != nil {
-			_ = s.server.rdb.SetAuthenticated(gameUUID, admission.grant.CoreUUID, 24*time.Hour)
-		}
 		return nil
 	}
 	if binding != nil && (binding.CBH != 0 || binding.HAUserUUID != "") {

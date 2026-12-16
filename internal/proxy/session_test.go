@@ -198,9 +198,27 @@ func TestArenaPlayerBindingRequiresDurableMatchingOwner(t *testing.T) {
 			t.Fatal(err)
 		}
 		if !sess.authenticated || !sess.arenaVerified.Load() || sess.haUserUUID != coreUUID ||
-			cache.uuid != coreUUID || api.submitCalls != 0 {
+			cache.uuid != "stale-other-owner" || api.submitCalls != 0 {
 			t.Fatalf("unexpected authenticated state: auth=%t verified=%t owner=%q cache=%q pending=%d",
 				sess.authenticated, sess.arenaVerified.Load(), sess.haUserUUID, cache.uuid, api.submitCalls)
+		}
+	})
+
+	t.Run("matching durable owner does not require Redis", func(t *testing.T) {
+		store := &fakeStore{binding: &database.PlayerBinding{
+			GameUUID: "rw-player-no-cache", HAUserUUID: coreUUID, CBH: 1,
+		}}
+		api := &fakeArenaAdmissionClient{attempt: admission.attempt}
+		sess := &session{
+			server:         &Server{db: store, arenaAPI: api},
+			arenaAdmission: admission,
+		}
+		if err := sess.bindArenaPlayer(context.Background(), "Player", "rw-player-no-cache"); err != nil {
+			t.Fatal(err)
+		}
+		if !sess.authenticated || !sess.arenaVerified.Load() || !sess.authCacheCurrent() {
+			t.Fatalf("durable Arena owner was not authorized without Redis: auth=%t verified=%t",
+				sess.authenticated, sess.arenaVerified.Load())
 		}
 	})
 
