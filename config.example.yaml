@@ -6,6 +6,11 @@ version: 3
 
 # --- 监听 ---
 game_listen_addr: ":5123"        # 游戏 TCP 监听地址（RW 客户端连入）
+# Enhanced Arena ingress is disabled by default; enabling TLS alone does not enable admission.
+# rw_arena:
+#   enabled: false
+#   certificate: "/etc/cascade/rw-fullchain.pem"
+#   private_key: "/etc/cascade/rw-key.pem"
 http_listen_addr: ":8080"        # 管理/门面 HTTP 监听地址
 
 # --- 存储 ---

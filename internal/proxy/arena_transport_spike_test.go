@@ -1,7 +1,6 @@
 package proxy
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"crypto/ecdsa"
@@ -10,7 +9,6 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -25,46 +23,9 @@ import (
 	"cascade/internal/protocol"
 )
 
-type arenaProbeConn struct {
-	net.Conn
-	reader *bufio.Reader
-}
-
-func (c arenaProbeConn) Read(p []byte) (int, error) { return c.reader.Read(p) }
-
-// arenaProbeTransport is a test-only experiment, not a deployed listener or
-// an authorization protocol. Valid stock lengths cannot start with 0x16.
 func arenaProbeTransport(ctx context.Context, conn net.Conn, config *tls.Config) (net.Conn, error) {
-	if err := conn.SetDeadline(time.Now().Add(2 * time.Second)); err != nil {
-		return nil, err
-	}
-	unblock := context.AfterFunc(ctx, func() { _ = conn.Close() })
-	defer unblock()
-	r := bufio.NewReaderSize(conn, 32)
-	buffered := arenaProbeConn{Conn: conn, reader: r}
-	first, err := r.Peek(1)
-	if err != nil {
-		return nil, err
-	}
-	switch first[0] {
-	case 0x16:
-		encrypted := tls.Server(buffered, config)
-		if err := encrypted.HandshakeContext(ctx); err != nil {
-			return nil, err
-		}
-		return encrypted, nil
-	case 0, 1, 2, 3:
-		header, err := r.Peek(8)
-		if err != nil {
-			return nil, err
-		}
-		// Match the existing frame limit and preregistration packet type.
-		if binary.BigEndian.Uint32(header) <= 50*1024*1024 &&
-			binary.BigEndian.Uint32(header[4:]) == protocol.TypePreregisterReceive {
-			return buffered, nil
-		}
-	}
-	return nil, errors.New("unrecognized game protocol")
+	stream, _, err := classifyArenaIngress(ctx, conn, config, time.Now().Add(2*time.Second))
+	return stream, err
 }
 
 func TestArenaTransportProbeSamePort(t *testing.T) {

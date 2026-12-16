@@ -71,6 +71,12 @@ type CompetitionConfig struct {
 	Tokens []CompetitionTokenConfig `yaml:"tokens" json:"tokens"`
 }
 
+type RWArenaConfig struct {
+	Enabled     bool   `yaml:"enabled"`
+	Certificate string `yaml:"certificate"`
+	PrivateKey  string `yaml:"private_key"`
+}
+
 type BackendConfig struct {
 	ID          string   `yaml:"id" json:"id"`
 	ControlURL  string   `yaml:"control_url" json:"controlUrl"`
@@ -134,6 +140,7 @@ type Config struct {
 	PendingSessionTimeoutSec int
 	MCA                      MCAConfig
 	Competition              CompetitionConfig
+	RWArena                  RWArenaConfig
 	Publication              PublicationConfig
 }
 
@@ -181,6 +188,7 @@ type fileConfig struct {
 	PendingSessionTimeoutSec int               `yaml:"pending_session_timeout_sec"`
 	MCA                      MCAConfig         `yaml:"mca"`
 	Competition              CompetitionConfig `yaml:"competition"`
+	RWArena                  RWArenaConfig     `yaml:"rw_arena"`
 
 	Publication PublicationConfig `yaml:"publication"`
 }
@@ -330,6 +338,7 @@ func fileConfigToConfig(fc fileConfig) Config {
 		PendingSessionTimeoutSec: fc.PendingSessionTimeoutSec,
 		MCA:                      fc.MCA,
 		Competition:              fc.Competition,
+		RWArena:                  fc.RWArena,
 		HostedRoomsEnabled:       fc.HostedRoomsEnabled,
 		Publication:              fc.Publication,
 	}

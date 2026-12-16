@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -47,6 +48,7 @@ type Server struct {
 	publication *publication
 	hosted      *hostedLobby
 	competition *competitionService
+	arenaTLS    *tls.Config
 	connections atomic.Int32
 }
 
@@ -67,9 +69,14 @@ func NewServer(cfg config.Config, logger *log.Logger, db database.Store, rdb *re
 	if err != nil {
 		return nil, fmt.Errorf("mca routing: %w", err)
 	}
+	arenaTLS, err := newArenaTLS(cfg.RWArena)
+	if err != nil {
+		return nil, err
+	}
 	server := &Server{
 		cfg: cfg, logger: logger, db: db, rdb: cache, auth: authClient,
 		directory: directory, signer: signer, mcaRouter: router, plugins: plugins,
+		arenaTLS: arenaTLS,
 	}
 	if err := server.validate(); err != nil {
 		return nil, err
@@ -175,6 +182,21 @@ func (s *Server) Run(ctx context.Context) error {
 // for a jump listener (route straight to that backend).
 func (s *Server) serveGame(ctx context.Context, ln net.Listener, forcedBackendID string) error {
 	return s.acceptGame(ctx, ln, func(conn net.Conn) {
+		if s.arenaTLS != nil {
+			deadline := time.Now().Add(arenaIngressTimeout)
+			stream, enhanced, err := classifyArenaIngress(ctx, conn, s.arenaTLS, deadline)
+			// Enhanced admission stays closed until a verified Arena grant can
+			// be associated with this exact socket.
+			if err != nil || enhanced || ctx.Err() != nil {
+				_ = conn.Close()
+				return
+			}
+			if err := conn.SetDeadline(time.Time{}); err != nil {
+				_ = conn.Close()
+				return
+			}
+			conn = stream
+		}
 		s.handleConnection(ctx, conn, forcedBackendID)
 	})
 }
