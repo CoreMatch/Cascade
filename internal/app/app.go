@@ -126,6 +126,7 @@ func New(cfg config.Config, logger *log.Logger, sdkFS embed.FS) *App {
 					ArenaLobbyObservation: observation, Deployment: settings.Deployment, Lobby: settings.Lobby,
 				}, err
 			}))
+			options = append(options, api.WithArenaBindingDecision(verifier, settings.Principal, db))
 		}
 	}
 	httpServer := &http.Server{

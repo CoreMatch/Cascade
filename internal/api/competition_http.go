@@ -24,6 +24,7 @@ type proxyOptions struct {
 	competition       CompetitionService
 	competitionTokens []config.CompetitionTokenConfig
 	arenaLobby        arenaLobbyOptions
+	arenaBinding      arenaBindingDecisionOptions
 }
 
 // WithCompetition mounts the /api/competition control plane. An empty token
