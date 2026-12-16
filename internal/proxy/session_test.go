@@ -147,7 +147,9 @@ func (f *fakeAuthCache) SetAuthenticated(_ string, uuid string, _ time.Duration)
 // fakeStore satisfies database.Store for restoreAuth tests; only the
 // binding lookup is exercised.
 type fakeStore struct {
-	binding *database.PlayerBinding
+	binding         *database.PlayerBinding
+	pendingBindings int
+	pendingArgs     [6]string
 }
 
 func (f *fakeStore) GetBindingByGameUUID(string) (*database.PlayerBinding, error) {
@@ -158,7 +160,9 @@ func (f *fakeStore) GetBindingsByHAUUID(string) ([]database.PlayerBinding, error
 }
 func (f *fakeStore) CreateProxyBinding(string, string) error { return nil }
 func (f *fakeStore) ClaimBinding(string, string) error       { return nil }
-func (f *fakeStore) SubmitRWArenaBinding(string, string, string, string, string, string) error {
+func (f *fakeStore) SubmitRWArenaBinding(attemptID, coreUUID, launchID, deployment, gameUUID, gameName string) error {
+	f.pendingBindings++
+	f.pendingArgs = [6]string{attemptID, coreUUID, launchID, deployment, gameUUID, gameName}
 	return nil
 }
 func (f *fakeStore) ApplyRWArenaBindingDecision(string, string, string) (string, error) {
@@ -169,6 +173,77 @@ func (f *fakeStore) GetLang(string) (string, error)            { return "en", ni
 func (f *fakeStore) SetLang(string, string) error              { return nil }
 func (f *fakeStore) CleanupStaleProxyBindings() (int64, error) { return 0, nil }
 func (f *fakeStore) Close() error                              { return nil }
+
+func TestArenaPlayerBindingRequiresDurableMatchingOwner(t *testing.T) {
+	const coreUUID = "0123456789abcdef0123456789abcdef"
+	admission := &arenaAdmission{
+		attempt: auth.RWArenaAttempt{
+			ID:         "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+			Challenge:  "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+			Connection: "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC",
+		},
+		grant: auth.RWArenaGrant{CoreUUID: coreUUID, LaunchID: "DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD"},
+	}
+	t.Run("matching durable owner authenticates without trusting cached owner", func(t *testing.T) {
+		store := &fakeStore{binding: &database.PlayerBinding{
+			GameUUID: "rw-player-1", HAUserUUID: coreUUID, CBH: 1,
+		}}
+		cache := &fakeAuthCache{uuid: "stale-other-owner", ok: true}
+		api := &fakeArenaAdmissionClient{attempt: admission.attempt}
+		sess := &session{
+			server:         &Server{db: store, rdb: cache, arenaAPI: api},
+			arenaAdmission: admission,
+		}
+		if err := sess.bindArenaPlayer(context.Background(), "Player", "rw-player-1"); err != nil {
+			t.Fatal(err)
+		}
+		if !sess.authenticated || !sess.arenaVerified.Load() || sess.haUserUUID != coreUUID ||
+			cache.uuid != coreUUID || api.submitCalls != 0 {
+			t.Fatalf("unexpected authenticated state: auth=%t verified=%t owner=%q cache=%q pending=%d",
+				sess.authenticated, sess.arenaVerified.Load(), sess.haUserUUID, cache.uuid, api.submitCalls)
+		}
+	})
+
+	t.Run("unclaimed identity submits pending consent and does not authenticate", func(t *testing.T) {
+		store := &fakeStore{binding: &database.PlayerBinding{GameUUID: "rw-player-2", CBH: 0}}
+		api := &fakeArenaAdmissionClient{attempt: admission.attempt}
+		sess := &session{
+			server:         &Server{db: store, arenaAPI: api, cfg: config.Config{RWArena: config.RWArenaConfig{Deployment: "cascade-a"}}},
+			arenaAdmission: admission,
+		}
+		if err := sess.bindArenaPlayer(context.Background(), "Player Two", "rw-player-2"); err == nil {
+			t.Fatal("unclaimed identity unexpectedly admitted")
+		}
+		wantPending := [6]string{
+			admission.attempt.ID, admission.grant.CoreUUID, admission.grant.LaunchID,
+			"cascade-a", "rw-player-2", "Player Two",
+		}
+		if sess.authenticated || sess.arenaVerified.Load() || api.submitCalls != 1 ||
+			api.submitUUID != "rw-player-2" || api.submitName != "Player Two" ||
+			store.pendingBindings != 1 || store.pendingArgs != wantPending {
+			t.Fatalf("unexpected first-use state: auth=%t verified=%t remote=%d local=%d args=%+v",
+				sess.authenticated, sess.arenaVerified.Load(), api.submitCalls, store.pendingBindings, store.pendingArgs)
+		}
+	})
+
+	t.Run("different durable owner is refused without submitting consent", func(t *testing.T) {
+		store := &fakeStore{binding: &database.PlayerBinding{
+			GameUUID: "rw-player-3", HAUserUUID: "fedcba9876543210fedcba9876543210", CBH: 1,
+		}}
+		api := &fakeArenaAdmissionClient{attempt: admission.attempt}
+		sess := &session{
+			server:         &Server{db: store, arenaAPI: api},
+			arenaAdmission: admission,
+		}
+		if err := sess.bindArenaPlayer(context.Background(), "Player Three", "rw-player-3"); err == nil {
+			t.Fatal("identity owned by another account unexpectedly admitted")
+		}
+		if api.submitCalls != 0 || sess.authenticated || sess.arenaVerified.Load() {
+			t.Fatalf("owner conflict changed auth state or created pending decision: pending=%d auth=%t verified=%t",
+				api.submitCalls, sess.authenticated, sess.arenaVerified.Load())
+		}
+	})
+}
 
 func TestRestoreAuthOnlyTrustsCachedStateWithABinding(t *testing.T) {
 	for _, test := range []struct {

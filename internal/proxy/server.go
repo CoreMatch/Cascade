@@ -30,6 +30,12 @@ type authCache interface {
 	SetAuthenticated(gameUUID, haUserUUID string, ttl time.Duration) error
 }
 
+type rwArenaAdmissionClient interface {
+	RegisterChallenge(context.Context, auth.RWArenaSelection, auth.RWArenaAttempt) error
+	ConsumeChallenge(context.Context, auth.RWArenaAttempt) (*auth.RWArenaGrant, bool, error)
+	SubmitPendingBinding(context.Context, auth.RWArenaAttempt, string, string) error
+}
+
 type Server struct {
 	cfg       config.Config
 	logger    *log.Logger
@@ -49,7 +55,7 @@ type Server struct {
 	hosted      *hostedLobby
 	competition *competitionService
 	arenaTLS    *tls.Config
-	arenaAPI    *auth.RWArenaClient
+	arenaAPI    rwArenaAdmissionClient
 	connections atomic.Int32
 }
 
@@ -201,7 +207,11 @@ func (s *Server) serveGame(ctx context.Context, ln net.Listener, forcedBackendID
 				return
 			}
 			if enhanced {
-				handleEnhancedArenaConnection(ctx, stream, s.cfg, forcedBackendID)
+				admission, ok := handleEnhancedArenaConnection(ctx, stream, s.cfg, forcedBackendID, s.arenaAPI)
+				if ok {
+					_ = stream.SetDeadline(time.Time{})
+					s.handleRoutedConnectionWithArena(ctx, stream, forcedBackendID, nil, admission)
+				}
 				_ = conn.Close()
 				return
 			}
@@ -322,6 +332,10 @@ func (s *Server) selectedJumpRoom(client *backend.Client, selector string) (back
 }
 
 func (s *Server) handleRoutedConnection(ctx context.Context, clientConn net.Conn, forcedBackendID string, ingress *publicationIngress) {
+	s.handleRoutedConnectionWithArena(ctx, clientConn, forcedBackendID, ingress, nil)
+}
+
+func (s *Server) handleRoutedConnectionWithArena(ctx context.Context, clientConn net.Conn, forcedBackendID string, ingress *publicationIngress, arena *arenaAdmission) {
 	defer clientConn.Close()
 	if s.cfg.RegisterTimeoutSec > 0 {
 		_ = clientConn.SetReadDeadline(time.Now().Add(time.Duration(s.cfg.RegisterTimeoutSec) * time.Second))
@@ -439,7 +453,7 @@ func (s *Server) handleRoutedConnection(ctx context.Context, clientConn net.Conn
 		server: s, client: clientConn, backend: backendConn,
 		backendClient: upstream, sessionID: sessionID, expectedRoom: expectedRoom, expectedRoomCreatedAt: expectedRoomCreatedAt, publicationIngress: ingress,
 		writeMu: &sync.Mutex{}, lobbyRoomChooser: lobbyRoomChooser,
-		hostedEntry: hostedEntry,
+		hostedEntry: hostedEntry, arenaAdmission: arena,
 	}
 	sess.run(ctx)
 }

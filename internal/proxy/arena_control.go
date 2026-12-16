@@ -3,21 +3,34 @@ package proxy
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"io"
 	"net"
+	"sort"
 	"strings"
+	"time"
 	"unicode/utf8"
 
+	"cascade/internal/auth"
 	"cascade/internal/config"
 )
 
-const arenaControlFrameLimit = 4096
+const (
+	arenaControlFrameLimit = 4096
+	arenaChallengeTTL      = 30 * time.Second
+	arenaConsumeInterval   = 200 * time.Millisecond
+)
 
 var errArenaControlFrame = errors.New("invalid Arena control frame")
+
+type arenaAdmission struct {
+	attempt auth.RWArenaAttempt
+	grant   auth.RWArenaGrant
+}
 
 type arenaHello struct {
 	LobbyID           string
@@ -153,9 +166,6 @@ func validArenaHost(value string) bool {
 }
 
 func validateArenaHello(hello arenaHello, conn net.Conn, cfg config.Config, forcedBackendID string) string {
-	if forcedBackendID != "" {
-		return "rw_selection_invalid"
-	}
 	if !strings.EqualFold(strings.TrimSuffix(hello.Host, "."), strings.TrimSuffix(strings.TrimSpace(cfg.PublicGameHost), ".")) ||
 		hello.LobbyID != cfg.RWArena.Lobby {
 		return "rw_selection_invalid"
@@ -164,25 +174,190 @@ func validateArenaHello(hello arenaHello, conn net.Conn, cfg config.Config, forc
 	if !ok || local.Port < 1 || hello.Port != local.Port {
 		return "rw_selection_invalid"
 	}
-	return ""
+	if forcedBackendID == "" {
+		if hello.PreviousAttemptID != "" {
+			return "rw_selection_invalid"
+		}
+		return ""
+	}
+	if hello.PreviousAttemptID == "" {
+		return "rw_selection_invalid"
+	}
+	for _, backend := range cfg.Backends {
+		if backend.ID == forcedBackendID && backend.JumpPort == local.Port {
+			return ""
+		}
+	}
+	return "rw_selection_invalid"
 }
 
-func handleEnhancedArenaConnection(ctx context.Context, conn net.Conn, cfg config.Config, forcedBackendID string) {
+func handleEnhancedArenaConnection(
+	ctx context.Context,
+	conn net.Conn,
+	cfg config.Config,
+	forcedBackendID string,
+	api rwArenaAdmissionClient,
+) (*arenaAdmission, bool) {
 	if ctx.Err() != nil {
-		return
+		return nil, false
 	}
 	hello, err := readArenaHello(conn)
 	if err != nil {
 		writeArenaControlError(conn, "rw_request_invalid")
-		return
+		return nil, false
 	}
 	if code := validateArenaHello(hello, conn, cfg, forcedBackendID); code != "" {
 		writeArenaControlError(conn, code)
-		return
+		return nil, false
 	}
-	// Admission remains closed until challenge registration and one-time
-	// consumption are wired to Arena Server.
-	writeArenaControlError(conn, "rw_dependency_unavailable")
+	ports, ok := arenaTransferPorts(cfg)
+	if !ok {
+		writeArenaControlError(conn, "rw_dependency_unavailable")
+		return nil, false
+	}
+	if api == nil {
+		writeArenaControlError(conn, "rw_dependency_unavailable")
+		return nil, false
+	}
+	attempt, err := newRWArenaAttempt()
+	if err != nil {
+		writeArenaControlError(conn, "rw_dependency_unavailable")
+		return nil, false
+	}
+	selection := auth.RWArenaSelection{
+		Lobby: hello.LobbyID, Host: hello.Host, Port: hello.Port,
+		PreviousAttemptID: hello.PreviousAttemptID,
+	}
+	expiresAt := time.Now().Add(arenaChallengeTTL)
+	admissionCtx, cancel := context.WithDeadline(ctx, expiresAt)
+	defer cancel()
+	if err := conn.SetDeadline(expiresAt); err != nil {
+		return nil, false
+	}
+	if err := api.RegisterChallenge(admissionCtx, selection, attempt); err != nil {
+		writeArenaControlError(conn, arenaServiceErrorCode(err))
+		return nil, false
+	}
+	if err := writeArenaControlMessage(conn, struct {
+		Version   int    `json:"v"`
+		Type      string `json:"type"`
+		AttemptID string `json:"attempt_id"`
+		Challenge string `json:"challenge"`
+		ExpiresAt string `json:"expires_at"`
+	}{
+		Version: 1, Type: "challenge", AttemptID: attempt.ID,
+		Challenge: attempt.Challenge, ExpiresAt: expiresAt.UTC().Format(time.RFC3339Nano),
+	}); err != nil {
+		return nil, false
+	}
+	for {
+		grant, pending, err := api.ConsumeChallenge(admissionCtx, attempt)
+		if err != nil {
+			if admissionCtx.Err() != nil {
+				if ctx.Err() == nil {
+					writeArenaControlError(conn, "rw_attempt_expired")
+				}
+				return nil, false
+			}
+			writeArenaControlError(conn, arenaServiceErrorCode(err))
+			return nil, false
+		}
+		if !pending {
+			if grant == nil {
+				writeArenaControlError(conn, "rw_dependency_unavailable")
+				return nil, false
+			}
+			if err := writeArenaControlMessage(conn, struct {
+				Version       int    `json:"v"`
+				Type          string `json:"type"`
+				AttemptID     string `json:"attempt_id"`
+				TransferPorts []int  `json:"transfer_ports"`
+			}{Version: 1, Type: "ready", AttemptID: attempt.ID, TransferPorts: ports}); err != nil {
+				return nil, false
+			}
+			_ = conn.SetDeadline(time.Time{})
+			return &arenaAdmission{attempt: attempt, grant: *grant}, true
+		}
+		timer := time.NewTimer(arenaConsumeInterval)
+		select {
+		case <-admissionCtx.Done():
+			if !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
+				}
+			}
+			if ctx.Err() == nil {
+				writeArenaControlError(conn, "rw_attempt_expired")
+			}
+			return nil, false
+		case <-timer.C:
+		}
+	}
+}
+
+func newRWArenaAttempt() (auth.RWArenaAttempt, error) {
+	var attempt auth.RWArenaAttempt
+	for _, target := range []*string{&attempt.ID, &attempt.Challenge, &attempt.Connection} {
+		raw := make([]byte, 32)
+		if _, err := rand.Read(raw); err != nil {
+			return auth.RWArenaAttempt{}, err
+		}
+		*target = base64.RawURLEncoding.EncodeToString(raw)
+	}
+	return attempt, nil
+}
+
+func arenaTransferPorts(cfg config.Config) ([]int, bool) {
+	set := make(map[int]struct{})
+	for _, backend := range cfg.Backends {
+		if backend.JumpPort > 0 {
+			set[backend.JumpPort] = struct{}{}
+		}
+	}
+	if len(set) > 64 {
+		return nil, false
+	}
+	ports := make([]int, 0, len(set))
+	for port := range set {
+		ports = append(ports, port)
+	}
+	sort.Ints(ports)
+	return ports, true
+}
+
+func arenaServiceErrorCode(err error) string {
+	var decision *auth.RWArenaDecisionError
+	if errors.As(err, &decision) {
+		switch decision.Code {
+		case "rw_request_invalid", "rw_selection_invalid", "rw_attempt_unknown", "rw_attempt_expired",
+			"rw_attempt_conflict", "rw_identity_conflict", "rw_auth_refused":
+			return decision.Code
+		}
+	}
+	return "rw_dependency_unavailable"
+}
+
+func writeArenaControlMessage(conn net.Conn, value any) error {
+	payload, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	frame, err := arenaControlFrame(payload)
+	if err != nil {
+		return err
+	}
+	for len(frame) > 0 {
+		written, err := conn.Write(frame)
+		if err != nil {
+			return err
+		}
+		if written == 0 {
+			return io.ErrShortWrite
+		}
+		frame = frame[written:]
+	}
+	return nil
 }
 
 func writeArenaControlError(conn net.Conn, code string) {

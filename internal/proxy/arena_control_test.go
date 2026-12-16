@@ -1,14 +1,17 @@
 package proxy
 
 import (
+	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"strings"
 	"testing"
 	"time"
 
+	"cascade/internal/auth"
 	"cascade/internal/config"
 )
 
@@ -64,6 +67,7 @@ func TestValidateArenaHelloBindsConfiguredSelection(t *testing.T) {
 	cfg := config.Config{
 		PublicGameHost: "cascade.example",
 		RWArena:        config.RWArenaConfig{Lobby: "avalon"},
+		Backends:       []config.BackendConfig{{ID: "backend-a", JumpPort: 5124}},
 	}
 	hello := arenaHello{LobbyID: "avalon", Host: "CASCADE.EXAMPLE.", Port: 5123}
 	if code := validateArenaHello(hello, local, cfg, ""); code != "" {
@@ -77,7 +81,7 @@ func TestValidateArenaHelloBindsConfiguredSelection(t *testing.T) {
 		{name: "different lobby", hello: arenaHello{LobbyID: "other", Host: hello.Host, Port: hello.Port}},
 		{name: "different hostname", hello: arenaHello{LobbyID: hello.LobbyID, Host: "other.example", Port: hello.Port}},
 		{name: "different ingress port", hello: arenaHello{LobbyID: hello.LobbyID, Host: hello.Host, Port: 5124}},
-		{name: "jump listener not enabled for transfer", hello: hello, forcedID: "backend-a"},
+		{name: "transfer missing previous attempt", hello: hello, forcedID: "backend-a"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if code := validateArenaHello(tc.hello, local, cfg, tc.forcedID); code != "rw_selection_invalid" {
@@ -85,21 +89,45 @@ func TestValidateArenaHelloBindsConfiguredSelection(t *testing.T) {
 			}
 		})
 	}
+	jumpConn := arenaControlLocalConn{Conn: nil, addr: &net.TCPAddr{Port: 5124}}
+	transfer := hello
+	transfer.Port = 5124
+	transfer.PreviousAttemptID = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+	if code := validateArenaHello(transfer, jumpConn, cfg, "backend-a"); code != "" {
+		t.Fatalf("valid jump transfer refused: %s", code)
+	}
+	if ports, ok := arenaTransferPorts(cfg); !ok || len(ports) != 1 || ports[0] != 5124 {
+		t.Fatalf("unexpected transfer ports: %v, ok=%t", ports, ok)
+	}
 }
 
-func TestEnhancedArenaHandlerFailsClosedWithFramedError(t *testing.T) {
+func TestEnhancedArenaHandlerRegistersAndConsumesBeforeReady(t *testing.T) {
 	server, client := net.Pipe()
 	defer server.Close()
 	defer client.Close()
 	cfg := config.Config{
 		PublicGameHost: "cascade.example",
 		RWArena:        config.RWArenaConfig{Lobby: "avalon"},
+		Backends:       []config.BackendConfig{{ID: "backend-a", JumpPort: 5124}},
 	}
 	serverConn := arenaControlLocalConn{Conn: server, addr: &net.TCPAddr{Port: 5123}}
-	result := make(chan struct{})
+	api := &fakeArenaAdmissionClient{
+		grant: &auth.RWArenaGrant{
+			CoreUUID: "0123456789abcdef0123456789abcdef",
+			LaunchID: "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC",
+		},
+		pending: 1,
+	}
+	result := make(chan struct {
+		admission *arenaAdmission
+		ok        bool
+	}, 1)
 	go func() {
-		handleEnhancedArenaConnection(t.Context(), serverConn, cfg, "")
-		close(result)
+		admission, ok := handleEnhancedArenaConnection(t.Context(), serverConn, cfg, "", api)
+		result <- struct {
+			admission *arenaAdmission
+			ok        bool
+		}{admission, ok}
 	}()
 	frame, err := arenaControlFrame([]byte(`{"v":1,"type":"hello","lobby_id":"avalon","host":"cascade.example","port":5123}`))
 	if err != nil {
@@ -111,13 +139,66 @@ func TestEnhancedArenaHandlerFailsClosedWithFramedError(t *testing.T) {
 	if err := client.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	var header [4]byte
-	if _, err := io.ReadFull(client, header[:]); err != nil {
+	var challenge struct {
+		Version   int    `json:"v"`
+		Type      string `json:"type"`
+		AttemptID string `json:"attempt_id"`
+		Challenge string `json:"challenge"`
+		ExpiresAt string `json:"expires_at"`
+	}
+	if err := readArenaTestFrame(client, &challenge); err != nil {
 		t.Fatal(err)
 	}
-	size := int(header[0])<<24 | int(header[1])<<16 | int(header[2])<<8 | int(header[3])
-	body := make([]byte, size)
-	if _, err := io.ReadFull(client, body); err != nil {
+	expiresAt, err := time.Parse(time.RFC3339Nano, challenge.ExpiresAt)
+	if err != nil || challenge.Version != 1 || challenge.Type != "challenge" ||
+		!validArenaOpaque(challenge.AttemptID) || !validArenaOpaque(challenge.Challenge) ||
+		time.Until(expiresAt) <= 0 || time.Until(expiresAt) > arenaChallengeTTL {
+		t.Fatalf("unexpected challenge frame: %+v (%v)", challenge, err)
+	}
+	var ready struct {
+		Version       int    `json:"v"`
+		Type          string `json:"type"`
+		AttemptID     string `json:"attempt_id"`
+		TransferPorts []int  `json:"transfer_ports"`
+	}
+	if err := readArenaTestFrame(client, &ready); err != nil {
+		t.Fatal(err)
+	}
+	if ready.Version != 1 || ready.Type != "ready" || ready.AttemptID != challenge.AttemptID ||
+		len(ready.TransferPorts) != 1 || ready.TransferPorts[0] != 5124 {
+		t.Fatalf("unexpected ready frame: %+v", ready)
+	}
+	got := <-result
+	if !got.ok || got.admission == nil || got.admission.grant.CoreUUID != api.grant.CoreUUID ||
+		api.consumeCalls != 2 || api.selection.Lobby != "avalon" || api.selection.Host != "cascade.example" ||
+		api.selection.Port != 5123 || api.attempt.ID != challenge.AttemptID ||
+		api.attempt.Challenge != challenge.Challenge || !validArenaOpaque(api.attempt.Connection) {
+		t.Fatalf("unexpected admission or service calls: %+v api=%+v", got, api)
+	}
+}
+
+func TestEnhancedArenaHandlerFailsClosedWithoutArenaClient(t *testing.T) {
+	server, client := net.Pipe()
+	defer server.Close()
+	defer client.Close()
+	cfg := config.Config{
+		PublicGameHost: "cascade.example",
+		RWArena:        config.RWArenaConfig{Lobby: "avalon"},
+	}
+	serverConn := arenaControlLocalConn{Conn: server, addr: &net.TCPAddr{Port: 5123}}
+	result := make(chan struct{})
+	go func() {
+		_, ok := handleEnhancedArenaConnection(t.Context(), serverConn, cfg, "", nil)
+		if ok {
+			t.Error("admission succeeded without Arena API")
+		}
+		close(result)
+	}()
+	frame, err := arenaControlFrame([]byte(`{"v":1,"type":"hello","lobby_id":"avalon","host":"cascade.example","port":5123}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.Write(frame); err != nil {
 		t.Fatal(err)
 	}
 	var got struct {
@@ -125,13 +206,72 @@ func TestEnhancedArenaHandlerFailsClosedWithFramedError(t *testing.T) {
 		Type    string `json:"type"`
 		Code    string `json:"code"`
 	}
-	if err := json.Unmarshal(body, &got); err != nil {
+	if err := readArenaTestFrame(client, &got); err != nil {
 		t.Fatal(err)
 	}
 	if got.Version != 1 || got.Type != "error" || got.Code != "rw_dependency_unavailable" {
 		t.Fatalf("unexpected control response: %+v", got)
 	}
 	<-result
+}
+
+type fakeArenaAdmissionClient struct {
+	selection    auth.RWArenaSelection
+	attempt      auth.RWArenaAttempt
+	grant        *auth.RWArenaGrant
+	pending      int
+	consumeCalls int
+	registerErr  error
+	consumeErr   error
+	submitCalls  int
+	submitUUID   string
+	submitName   string
+	submitErr    error
+}
+
+func (f *fakeArenaAdmissionClient) RegisterChallenge(_ context.Context, selection auth.RWArenaSelection, attempt auth.RWArenaAttempt) error {
+	f.selection, f.attempt = selection, attempt
+	return f.registerErr
+}
+
+func (f *fakeArenaAdmissionClient) ConsumeChallenge(_ context.Context, attempt auth.RWArenaAttempt) (*auth.RWArenaGrant, bool, error) {
+	f.consumeCalls++
+	if attempt != f.attempt {
+		return nil, false, errors.New("unexpected challenge correlation")
+	}
+	if f.consumeErr != nil {
+		return nil, false, f.consumeErr
+	}
+	if f.pending > 0 {
+		f.pending--
+		return nil, true, nil
+	}
+	return f.grant, false, nil
+}
+
+func (f *fakeArenaAdmissionClient) SubmitPendingBinding(_ context.Context, attempt auth.RWArenaAttempt, gameUUID, gameName string) error {
+	if attempt != f.attempt {
+		return errors.New("unexpected pending binding correlation")
+	}
+	f.submitCalls++
+	f.submitUUID, f.submitName = gameUUID, gameName
+	return f.submitErr
+}
+
+func readArenaTestFrame(conn net.Conn, dst any) error {
+	var header [4]byte
+	if _, err := io.ReadFull(conn, header[:]); err != nil {
+		return err
+	}
+	size := binary.BigEndian.Uint32(header[:])
+	if size == 0 || size > arenaControlFrameLimit {
+		return errArenaControlFrame
+	}
+	payload := make([]byte, size)
+	if _, err := io.ReadFull(conn, payload); err != nil {
+		return err
+	}
+	return json.Unmarshal(payload, dst)
 }
 
 func writeArenaFramePipe(t *testing.T, payload []byte) net.Conn {

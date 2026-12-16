@@ -45,8 +45,7 @@ func (s *session) handleLobbyReply(ctx context.Context, body []byte) {
 	if !s.authenticated || s.entryCommitted.Load() {
 		return
 	}
-	uuid, active := s.server.rdb.IsAuthenticated(s.playerID)
-	if !active || uuid != s.haUserUUID {
+	if !s.authCacheCurrent() {
 		s.authenticated, s.haUserUUID = false, ""
 		s.updateGuidanceIdentity()
 		s.beginInteractiveAuth()

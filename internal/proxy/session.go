@@ -38,6 +38,8 @@ type session struct {
 	expectedRoomCreatedAt time.Time
 	publicationIngress    *publicationIngress
 	hostedEntry           *hostedTicket
+	arenaAdmission        *arenaAdmission
+	arenaVerified         atomic.Bool
 	bound                 atomic.Bool
 	guidanceIdentity      atomic.Pointer[guidanceIdentity]
 	admittedRoom          atomic.Pointer[string]
@@ -200,15 +202,26 @@ func (s *session) bindRegisteredPlayer(ctx context.Context, body []byte) error {
 	s.playerID = playerID
 	s.playerName = name
 	s.locale = i18n.LangEN
-	if s.server.db != nil {
-		if err := s.server.db.CreateProxyBinding(playerID, name); err != nil {
-			return fmt.Errorf("create player binding: %w", err)
+	if s.arenaAdmission != nil {
+		if err := s.bindArenaPlayer(ctx, name, playerID); err != nil {
+			return err
 		}
+	} else {
+		if s.server.db != nil {
+			if err := s.server.db.CreateProxyBinding(playerID, name); err != nil {
+				return fmt.Errorf("create player binding: %w", err)
+			}
+		}
+		s.restoreAuth()
+	}
+	if s.server.db != nil {
 		if locale, err := s.server.db.GetLang(playerID); err == nil {
 			s.locale = locale
 		}
 	}
-	s.restoreAuth()
+	if s.arenaVerified.Load() {
+		s.updateGuidanceIdentity()
+	}
 	if entry := s.hostedEntry; entry != nil && (!s.authenticated || s.playerID != entry.playerID || s.haUserUUID != entry.accountID || entry.room.closed()) {
 		return errors.New("hosted entry does not match the signed-in player or room")
 	}
@@ -235,6 +248,56 @@ func (s *session) bindRegisteredPlayer(ctx context.Context, body []byte) error {
 		return fmt.Errorf("bind backend session identity: %w", err)
 	}
 	return nil
+}
+
+func (s *session) bindArenaPlayer(ctx context.Context, name, gameUUID string) error {
+	if s.server.db == nil || s.server.arenaAPI == nil {
+		return errors.New("Arena identity dependencies unavailable")
+	}
+	binding, err := s.server.db.GetBindingByGameUUID(gameUUID)
+	if err != nil {
+		return fmt.Errorf("read Arena identity owner: %w", err)
+	}
+	admission := s.arenaAdmission
+	if binding != nil && binding.CBH == 1 && binding.HAUserUUID != "" {
+		if binding.HAUserUUID != admission.grant.CoreUUID {
+			return errors.New("Arena identity owner mismatch")
+		}
+		s.haUserUUID, s.authenticated = admission.grant.CoreUUID, true
+		s.arenaVerified.Store(true)
+		if s.server.rdb != nil {
+			_ = s.server.rdb.SetAuthenticated(gameUUID, admission.grant.CoreUUID, 24*time.Hour)
+		}
+		return nil
+	}
+	if binding != nil && (binding.CBH != 0 || binding.HAUserUUID != "") {
+		return errors.New("Arena identity binding is inconsistent")
+	}
+	if err := s.server.db.SubmitRWArenaBinding(
+		admission.attempt.ID, admission.grant.CoreUUID, admission.grant.LaunchID,
+		s.server.cfg.RWArena.Deployment, gameUUID, name,
+	); err != nil {
+		return fmt.Errorf("persist Arena first-use binding: %w", err)
+	}
+	pendingCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	if err := s.server.arenaAPI.SubmitPendingBinding(
+		pendingCtx, admission.attempt, gameUUID, name,
+	); err != nil {
+		return fmt.Errorf("submit Arena first-use binding: %w", err)
+	}
+	return errors.New("Arena first-use binding requires account confirmation")
+}
+
+func (s *session) authCacheCurrent() bool {
+	if s.arenaVerified.Load() {
+		return true
+	}
+	if s.server.rdb == nil {
+		return false
+	}
+	uuid, active := s.server.rdb.IsAuthenticated(s.playerID)
+	return active && uuid == s.haUserUUID
 }
 
 // logBindFailure records why a player's identity binding failed. Only the
@@ -305,7 +368,7 @@ func (s *session) handleAuthChat(ctx context.Context, body []byte) bool {
 	localBuiltin := command.Source == "" || command.Source == "cascade"
 	accountCommand := localBuiltin && (command.Name == "login" || command.Name == "claim")
 	if gated {
-		if s.authenticated {
+		if s.authenticated && !s.arenaVerified.Load() {
 			uuid, active := s.server.rdb.IsAuthenticated(s.playerID)
 			if !active || uuid != s.haUserUUID {
 				s.authenticated, s.haUserUUID = false, ""
@@ -416,8 +479,10 @@ func (s *session) waitForBattleroom(ctx context.Context) {
 // tryBattleroomGuidance returns true when guidance is complete or the backend
 // cannot support it for this connection.
 func (s *session) tryBattleroomGuidance(ctx context.Context, identity *guidanceIdentity) bool {
-	if uuid, active := s.server.rdb.IsAuthenticated(s.playerID); !active || uuid != identity.uuid {
-		return false
+	if !s.arenaVerified.Load() {
+		if uuid, active := s.server.rdb.IsAuthenticated(s.playerID); !active || uuid != identity.uuid {
+			return false
+		}
 	}
 	requestCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()

@@ -103,7 +103,7 @@ func (s *session) createHostedRoom(ctx context.Context) bool {
 	defer cancel()
 	room, err := s.reserveHostedRoom(startupCtx, manager)
 	if err == nil {
-		if uuid, active := s.server.rdb.IsAuthenticated(s.playerID); active && uuid == s.haUserUUID {
+		if s.authCacheCurrent() {
 			if s.redirectToHosted(room, true) {
 				return true
 			}
