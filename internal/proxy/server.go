@@ -9,6 +9,7 @@ import (
 	"log"
 	"net"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -165,7 +166,7 @@ func (s *Server) Run(ctx context.Context) error {
 		if be.JumpPort <= 0 {
 			continue
 		}
-		jumpAddr := fmt.Sprintf(":%d", be.JumpPort)
+		jumpAddr := net.JoinHostPort(be.JumpBindHost, strconv.Itoa(be.JumpPort))
 		jln, err := net.Listen("tcp", jumpAddr)
 		if err != nil {
 			return err

@@ -353,7 +353,7 @@ func startJumpBackendWithBinding(t *testing.T, backendID, roomsJSON string, exac
 }
 
 // TestJumpPortRoutesToForcedBackend verifies the lobby-jump routing: a
-// connection handled with a forced backend ID (i.e. landing on a jump port)
+// connection landing on a loopback-only jump port
 // routes to that backend even though the Preregister room code is empty (which
 // would otherwise route to the default/lobby backend).
 func TestJumpPortRoutesToForcedBackend(t *testing.T) {
@@ -371,6 +371,12 @@ func TestJumpPortRoutesToForcedBackend(t *testing.T) {
 
 	lobbyControl, lobbyGame, lobbyConn := startJumpBackend(t, "lobby", "[]")
 	targetControl, targetGame, targetConn := startJumpBackend(t, "target", "[]")
+	reservation, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	jumpAddr := reservation.Addr().(*net.TCPAddr)
+	_ = reservation.Close()
 
 	cfg := config.Config{
 		GameListenAddr:     "127.0.0.1:0",
@@ -381,7 +387,7 @@ func TestJumpPortRoutesToForcedBackend(t *testing.T) {
 		DefaultBackendID:   "lobby",
 		Backends: []config.BackendConfig{
 			{ID: "lobby", ControlURL: lobbyControl, GameAddress: lobbyGame, TrustMode: "open"},
-			{ID: "target", ControlURL: targetControl, GameAddress: targetGame, TrustMode: "open", JumpPort: 5201},
+			{ID: "target", ControlURL: targetControl, GameAddress: targetGame, TrustMode: "open", JumpPort: jumpAddr.Port, JumpBindHost: "127.0.0.1"},
 		},
 		ProxyIssuer:              "proxy-test",
 		ProxyKeyID:               "test-key",
@@ -395,16 +401,24 @@ func TestJumpPortRoutesToForcedBackend(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	server.Directory().Start(ctx)
+	done := make(chan error, 1)
+	go func() { done <- server.Run(ctx) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	})
 	waitUntil(t, 3*time.Second, server.Ready)
 	waitUntil(t, 3*time.Second, func() bool { return server.Directory().BackendHealthy("target") })
 
 	// Empty room code would normally route to the default (lobby); the forced
 	// backend ID (jump port) must override that and land on "target".
-	clientPeer, clientProxy := net.Pipe()
+	clientPeer, err := net.DialTimeout("tcp", jumpAddr.String(), time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer clientPeer.Close()
-	go server.handleConnection(ctx, clientProxy, "target")
 
 	preregisterWriter := protocol.NewWriter()
 	if err := preregisterWriter.String("client"); err != nil {

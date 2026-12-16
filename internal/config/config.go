@@ -106,6 +106,9 @@ type BackendConfig struct {
 	// It is the landing port used by the lobby jump (PACKET_RECONNECT_TO), so a
 	// vanilla client can be steered here without exposing the backend address.
 	JumpPort int `yaml:"jump_port" json:"jumpPort"`
+	// JumpBindHost restricts the local jump listener without changing the
+	// advertised target. Empty preserves the wildcard bind.
+	JumpBindHost string `yaml:"jump_bind_host,omitempty" json:"jumpBindHost,omitempty"`
 }
 
 // Config holds all runtime configuration.

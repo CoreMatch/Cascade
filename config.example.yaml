@@ -115,6 +115,8 @@ backend_client_key: "/run/secrets/proxy-client.key"   # 权限 0600（不允许 
 backend_ca_pool: "/run/secrets/backend-ca.pem"        # 用于校验后端服务端证书
 
 # --- 后端探测 ---
+# Optional per-backend jump_bind_host (e.g. "127.0.0.1") restricts jump_port
+# to a local interface. Omission keeps the wildcard bind; redirects still use public_game_host.
 health_interval_sec: 5
 room_snapshot_interval_sec: 5
 pending_session_timeout_sec: 5
