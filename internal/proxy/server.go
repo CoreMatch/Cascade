@@ -103,11 +103,11 @@ func NewServer(cfg config.Config, logger *log.Logger, db database.Store, rdb *re
 				settings.AuthorizationClientID, settings.ServiceKey)
 		} else {
 			if strings.TrimRight(settings.APIURL, "/") != settings.AuthorizationResource || arenaNativeServerUUID(cfg) == "" {
-				return nil, errors.New("Armorial RW requires the satellite resource and a pinned native server UUID")
+				return nil, errors.New("Gyllir requires the satellite resource and a pinned native server UUID")
 			}
 			armorialKey, err = hex.DecodeString(settings.ArmorialIdentityKey)
 			if err != nil || len(armorialKey) != 32 {
-				return nil, errors.New("Armorial RW requires a 32-byte identity key")
+				return nil, errors.New("Gyllir requires a 32-byte identity key")
 			}
 			armorialAPI, err = auth.NewRWArmorialClient(settings.APIURL, cfg.HRPAuthURL, settings.ArmorialIssuer,
 				settings.Deployment, settings.AuthorizationClientID, settings.ServiceKey)
@@ -433,7 +433,7 @@ func (s *Server) handleRoutedConnectionWithArena(ctx context.Context, clientConn
 		hello, err := protocol.DecodePreregister(first.Body)
 		if err != nil || hello.ClientVersion != 176 ||
 			(hello.Query != "" && (!arena.transfer || !strings.HasPrefix(hello.Query, jumpRoomSelectorPrefix))) {
-			s.sendKick(clientConn, "Armorial RW requires the selected lobby and game build")
+			s.sendKick(clientConn, "Gyllir requires the selected lobby and game build")
 			return
 		}
 	}
@@ -579,7 +579,7 @@ func (s *Server) sendKick(conn net.Conn, reason string) {
 
 func (s *Server) validate() error {
 	if s.cfg.RWArena.ArmorialRequireOnline && (!s.cfg.RWArena.Enabled || s.cfg.RWArena.ArmorialIssuer == "") {
-		return errors.New("armorial_require_online requires Armorial RW verification")
+		return errors.New("armorial_require_online requires Gyllir verification")
 	}
 	if s.cfg.CommandCutover && !s.cfg.RequireChatSignIn {
 		return errors.New("command_cutover requires require_chat_sign_in")

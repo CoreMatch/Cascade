@@ -10,7 +10,7 @@ import (
 	"cascade/internal/protocol"
 )
 
-// Armorial RW reserves this native-format prefix on an opted-in deployment.
+// Gyllir reserves this native-format prefix on an opted-in deployment.
 // Check it before stock authentication and before forwarding any registration.
 const armorialIdentityPrefix = "A2F7D94C"
 
@@ -34,10 +34,10 @@ func (s *session) projectArmorialRegistration(packet protocol.Packet) (protocol.
 	}
 	_, native, err := protocol.DecodeRegister(packet.Body)
 	if err != nil || len(native) != 64 || len(s.server.armorialKey) != 32 {
-		return protocol.Packet{}, errors.New("Armorial RW registration is invalid")
+		return protocol.Packet{}, errors.New("Gyllir registration is invalid")
 	}
 	if _, err := hex.DecodeString(native); err != nil {
-		return protocol.Packet{}, errors.New("Armorial RW registration has an invalid native ID")
+		return protocol.Packet{}, errors.New("Gyllir registration has an invalid native ID")
 	}
 	s.nativePlayerID = native
 	profile := s.arenaAdmission.profile
