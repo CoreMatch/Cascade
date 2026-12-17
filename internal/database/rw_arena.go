@@ -22,9 +22,13 @@ var (
 	ErrRWArenaBindingConflict = errors.New("conflicting Arena binding decision")
 )
 
-// Consent queries and driver errors can contain private correlation and identity values.
-func (s *GORMStore) rwArenaConsentDB() *gorm.DB {
+// Arena queries and driver errors can contain private correlation and identity values.
+func (s *GORMStore) rwArenaDB() *gorm.DB {
 	return s.db.Session(&gorm.Session{Logger: gormlogger.Discard})
+}
+
+func (s *GORMStore) GetRWArenaBinding(gameUUID string) (*PlayerBinding, error) {
+	return getBindingByGameUUID(s.rwArenaDB(), gameUUID)
 }
 
 func (s *GORMStore) SubmitRWArenaBinding(attemptID, coreUUID, launchID, deployment, gameUUID, gameName string) error {
@@ -38,7 +42,7 @@ func (s *GORMStore) SubmitRWArenaBinding(attemptID, coreUUID, launchID, deployme
 		GameUUID: gameUUID, GameName: gameName, Decision: "pending",
 		ExpiresAt: now.Add(5 * time.Minute), PurgeAt: now.Add(10 * time.Minute),
 	}
-	return s.rwArenaConsentDB().Transaction(func(tx *gorm.DB) error {
+	return s.rwArenaDB().Transaction(func(tx *gorm.DB) error {
 		var existing RWArenaPendingBinding
 		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 			Where("attempt_id = ?", attemptID).Take(&existing).Error
@@ -80,7 +84,7 @@ func (s *GORMStore) ApplyRWArenaBindingDecision(attemptID, coreUUID, decision st
 		return "", ErrRWArenaBindingInvalid
 	}
 	var state string
-	err := s.rwArenaConsentDB().Transaction(func(tx *gorm.DB) error {
+	err := s.rwArenaDB().Transaction(func(tx *gorm.DB) error {
 		var pending RWArenaPendingBinding
 		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 			Where("attempt_id = ?", attemptID).Take(&pending).Error
@@ -179,7 +183,7 @@ func (s *GORMStore) PurgeRWArenaBindings(limit int) (int64, error) {
 	if limit < 1 || limit > 1000 {
 		limit = 256
 	}
-	db := s.rwArenaConsentDB()
+	db := s.rwArenaDB()
 	var attempts []string
 	if err := db.Model(&RWArenaPendingBinding{}).
 		Where("purge_at <= ?", time.Now().UTC()).

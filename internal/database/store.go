@@ -21,6 +21,9 @@ type Store interface {
 	// exists for the game UUID.
 	ClaimBinding(gameUUID, haUserUUID string) error
 
+	// GetRWArenaBinding returns the durable binding without tracing the lookup.
+	GetRWArenaBinding(gameUUID string) (*PlayerBinding, error)
+
 	// SubmitRWArenaBinding records a short-lived, account-scoped first-use
 	// request. Repeating the exact attempt is idempotent.
 	SubmitRWArenaBinding(attemptID, coreUUID, launchID, deployment, gameUUID, gameName string) error

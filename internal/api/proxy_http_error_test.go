@@ -298,6 +298,10 @@ func (f *fakeStore) GetBindingByGameUUID(string) (*database.PlayerBinding, error
 	return f.binding, f.getErr
 }
 
+func (f *fakeStore) GetRWArenaBinding(string) (*database.PlayerBinding, error) {
+	return f.binding, f.getErr
+}
+
 func (f *fakeStore) GetBindingsByHAUUID(string) ([]database.PlayerBinding, error) {
 	if f.bindings == nil {
 		return []database.PlayerBinding{}, f.listErr

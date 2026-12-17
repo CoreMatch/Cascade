@@ -180,6 +180,9 @@ type fakeStore struct {
 func (f *fakeStore) GetBindingByGameUUID(string) (*database.PlayerBinding, error) {
 	return f.binding, nil
 }
+func (f *fakeStore) GetRWArenaBinding(string) (*database.PlayerBinding, error) {
+	return f.binding, nil
+}
 func (f *fakeStore) GetBindingsByHAUUID(string) ([]database.PlayerBinding, error) {
 	return nil, nil
 }
@@ -211,7 +214,7 @@ func TestArenaPlayerBindingRequiresDurableMatchingOwner(t *testing.T) {
 	}
 	t.Run("matching durable owner authenticates without trusting cached owner", func(t *testing.T) {
 		store := &fakeStore{binding: &database.PlayerBinding{
-			GameUUID: "rw-player-1", HAUserUUID: coreUUID, CBH: 1,
+			GameUUID: "rw-player-1", HAUserUUID: coreUUID, CBH: 1, Lang: "zh",
 		}}
 		cache := &fakeAuthCache{uuid: "stale-other-owner", ok: true}
 		api := &fakeArenaAdmissionClient{attempt: admission.attempt}
@@ -226,6 +229,9 @@ func TestArenaPlayerBindingRequiresDurableMatchingOwner(t *testing.T) {
 			cache.uuid != "stale-other-owner" || api.submitCalls != 0 {
 			t.Fatalf("unexpected authenticated state: auth=%t verified=%t owner=%q cache=%q pending=%d",
 				sess.authenticated, sess.arenaVerified.Load(), sess.haUserUUID, cache.uuid, api.submitCalls)
+		}
+		if sess.locale != "zh" {
+			t.Fatal("Enhanced registration did not keep the owner's locale")
 		}
 	})
 

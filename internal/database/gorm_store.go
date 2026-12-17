@@ -105,8 +105,12 @@ func (s *GORMStore) Close() error {
 
 // GetBindingByGameUUID looks up a player binding by game UUID.
 func (s *GORMStore) GetBindingByGameUUID(gameUUID string) (*PlayerBinding, error) {
+	return getBindingByGameUUID(s.db, gameUUID)
+}
+
+func getBindingByGameUUID(db *gorm.DB, gameUUID string) (*PlayerBinding, error) {
 	var binding PlayerBinding
-	err := s.db.Where("game_uuid = ?", gameUUID).First(&binding).Error
+	err := db.Where("game_uuid = ?", gameUUID).First(&binding).Error
 	if err == gorm.ErrRecordNotFound {
 		return nil, nil
 	}

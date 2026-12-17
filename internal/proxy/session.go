@@ -203,15 +203,11 @@ func (s *session) bindRegisteredPlayer(ctx context.Context, body []byte) error {
 		if err := s.bindArenaPlayer(ctx, name, playerID); err != nil {
 			return err
 		}
-	} else {
-		if s.server.db != nil {
-			if err := s.server.db.CreateProxyBinding(playerID, name); err != nil {
-				return fmt.Errorf("create player binding: %w", err)
-			}
+	} else if s.server.db != nil {
+		if err := s.server.db.CreateProxyBinding(playerID, name); err != nil {
+			return fmt.Errorf("create player binding: %w", err)
 		}
 		s.restoreAuth()
-	}
-	if s.server.db != nil {
 		if locale, err := s.server.db.GetLang(playerID); err == nil {
 			s.locale = locale
 		}
@@ -251,7 +247,7 @@ func (s *session) bindArenaPlayer(ctx context.Context, name, gameUUID string) er
 	if s.server.db == nil || s.server.arenaAPI == nil {
 		return errors.New("Arena identity dependencies unavailable")
 	}
-	binding, err := s.server.db.GetBindingByGameUUID(gameUUID)
+	binding, err := s.server.db.GetRWArenaBinding(gameUUID)
 	if err != nil {
 		return fmt.Errorf("read Arena identity owner: %w", err)
 	}
@@ -259,6 +255,9 @@ func (s *session) bindArenaPlayer(ctx context.Context, name, gameUUID string) er
 	if binding != nil && binding.CBH == 1 && binding.HAUserUUID != "" {
 		if binding.HAUserUUID != admission.grant.CoreUUID {
 			return errors.New("Arena identity owner mismatch")
+		}
+		if binding.Lang != "" {
+			s.locale = binding.Lang
 		}
 		s.haUserUUID, s.authenticated = admission.grant.CoreUUID, true
 		s.arenaVerified.Store(true)
