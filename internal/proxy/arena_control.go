@@ -31,6 +31,7 @@ var errArenaControlFrame = errors.New("invalid Arena control frame")
 type arenaAdmission struct {
 	attempt  auth.RWArenaAttempt
 	grant    auth.RWArenaGrant
+	profile  *auth.RWArmorialProfile
 	transfer bool
 }
 
@@ -42,6 +43,10 @@ type arenaHello struct {
 }
 
 func readArenaHello(conn net.Conn) (arenaHello, error) {
+	return readRWHello(conn, 1)
+}
+
+func readRWHello(conn net.Conn, expectedVersion int) (arenaHello, error) {
 	var hello arenaHello
 	var header [4]byte
 	if _, err := io.ReadFull(conn, header[:]); err != nil {
@@ -78,7 +83,7 @@ func readArenaHello(conn net.Conn) (arenaHello, error) {
 	}
 	var version int
 	var messageType string
-	if json.Unmarshal(fields["v"], &version) != nil || version != 1 ||
+	if json.Unmarshal(fields["v"], &version) != nil || version != expectedVersion ||
 		json.Unmarshal(fields["type"], &messageType) != nil || messageType != "hello" ||
 		json.Unmarshal(fields["lobby_id"], &hello.LobbyID) != nil ||
 		json.Unmarshal(fields["host"], &hello.Host) != nil ||
@@ -204,33 +209,56 @@ func handleEnhancedArenaConnection(
 	livePorts func() ([]int, bool),
 	initialAllowed func() bool,
 ) (*arenaAdmission, bool) {
+	return handleRWConnection(ctx, conn, cfg, forcedBackendID, api, nil, livePorts, initialAllowed)
+}
+
+type rwArmorialAdmission interface {
+	Register(context.Context, auth.RWArenaSelection, auth.RWArenaAttempt) (time.Time, error)
+	Consume(context.Context, auth.RWArenaAttempt) (*auth.RWArmorialProfile, bool, error)
+}
+
+func handleRWConnection(
+	ctx context.Context,
+	conn net.Conn,
+	cfg config.Config,
+	forcedBackendID string,
+	api rwArenaAdmissionClient,
+	armorial rwArmorialAdmission,
+	livePorts func() ([]int, bool),
+	initialAllowed func() bool,
+) (*arenaAdmission, bool) {
+	version := 1
+	if cfg.RWArena.ArmorialIssuer != "" {
+		version = 2
+	}
+	sendError := func(code string) { writeRWControlError(conn, version, code) }
 	if ctx.Err() != nil {
 		return nil, false
 	}
-	hello, err := readArenaHello(conn)
+	hello, err := readRWHello(conn, version)
 	if err != nil {
-		writeArenaControlError(conn, "rw_request_invalid")
+		sendError("rw_request_invalid")
 		return nil, false
 	}
 	if code := validateArenaHello(hello, conn, cfg, forcedBackendID); code != "" {
-		writeArenaControlError(conn, code)
+		sendError(code)
 		return nil, false
 	}
 	if hello.PreviousAttemptID == "" && !initialAllowed() {
-		writeArenaControlError(conn, "rw_selection_invalid")
+		sendError("rw_selection_invalid")
 		return nil, false
 	}
-	if api == nil || livePorts == nil {
-		writeArenaControlError(conn, "rw_dependency_unavailable")
+	if (version == 1 && api == nil) || (version == 2 && armorial == nil) || livePorts == nil {
+		sendError("rw_dependency_unavailable")
 		return nil, false
 	}
 	if _, ok := livePorts(); !ok {
-		writeArenaControlError(conn, "rw_dependency_unavailable")
+		sendError("rw_dependency_unavailable")
 		return nil, false
 	}
 	attempt, err := newRWArenaAttempt()
 	if err != nil {
-		writeArenaControlError(conn, "rw_dependency_unavailable")
+		sendError("rw_dependency_unavailable")
 		return nil, false
 	}
 	selection := auth.RWArenaSelection{
@@ -243,8 +271,20 @@ func handleEnhancedArenaConnection(
 	if err := conn.SetDeadline(expiresAt); err != nil {
 		return nil, false
 	}
-	if err := api.RegisterChallenge(admissionCtx, selection, attempt); err != nil {
-		writeArenaControlError(conn, arenaServiceErrorCode(err))
+	if version == 2 {
+		var remoteExpiry time.Time
+		remoteExpiry, err = armorial.Register(admissionCtx, selection, attempt)
+		if err == nil && remoteExpiry.Before(expiresAt) {
+			expiresAt = remoteExpiry
+			if conn.SetDeadline(expiresAt) != nil {
+				return nil, false
+			}
+		}
+	} else {
+		err = api.RegisterChallenge(admissionCtx, selection, attempt)
+	}
+	if err != nil {
+		sendError(arenaServiceErrorCode(err))
 		return nil, false
 	}
 	if err := writeArenaControlMessage(conn, struct {
@@ -254,31 +294,38 @@ func handleEnhancedArenaConnection(
 		Challenge string `json:"challenge"`
 		ExpiresAt string `json:"expires_at"`
 	}{
-		Version: 1, Type: "challenge", AttemptID: attempt.ID,
+		Version: version, Type: "challenge", AttemptID: attempt.ID,
 		Challenge: attempt.Challenge, ExpiresAt: expiresAt.UTC().Format(time.RFC3339Nano),
 	}); err != nil {
 		return nil, false
 	}
 	for {
-		grant, pending, err := api.ConsumeChallenge(admissionCtx, attempt)
+		var grant *auth.RWArenaGrant
+		var profile *auth.RWArmorialProfile
+		var pending bool
+		if version == 2 {
+			profile, pending, err = armorial.Consume(admissionCtx, attempt)
+		} else {
+			grant, pending, err = api.ConsumeChallenge(admissionCtx, attempt)
+		}
 		if err != nil {
 			if admissionCtx.Err() != nil {
 				if ctx.Err() == nil {
-					writeArenaControlError(conn, "rw_attempt_expired")
+					sendError("rw_attempt_expired")
 				}
 				return nil, false
 			}
-			writeArenaControlError(conn, arenaServiceErrorCode(err))
+			sendError(arenaServiceErrorCode(err))
 			return nil, false
 		}
 		if !pending {
 			if hello.PreviousAttemptID == "" && !initialAllowed() {
-				writeArenaControlError(conn, "rw_selection_invalid")
+				sendError("rw_selection_invalid")
 				return nil, false
 			}
 			ports, routesReady := livePorts()
-			if grant == nil || !routesReady {
-				writeArenaControlError(conn, "rw_dependency_unavailable")
+			if (grant == nil && profile == nil) || !routesReady || !time.Now().Before(expiresAt) {
+				sendError("rw_dependency_unavailable")
 				return nil, false
 			}
 			if err := writeArenaControlMessage(conn, struct {
@@ -286,11 +333,15 @@ func handleEnhancedArenaConnection(
 				Type          string `json:"type"`
 				AttemptID     string `json:"attempt_id"`
 				TransferPorts []int  `json:"transfer_ports"`
-			}{Version: 1, Type: "ready", AttemptID: attempt.ID, TransferPorts: ports}); err != nil {
+			}{Version: version, Type: "ready", AttemptID: attempt.ID, TransferPorts: ports}); err != nil {
 				return nil, false
 			}
 			_ = conn.SetDeadline(time.Time{})
-			return &arenaAdmission{attempt: attempt, grant: *grant, transfer: hello.PreviousAttemptID != ""}, true
+			admission := &arenaAdmission{attempt: attempt, profile: profile, transfer: hello.PreviousAttemptID != ""}
+			if grant != nil {
+				admission.grant = *grant
+			}
+			return admission, true
 		}
 		timer := time.NewTimer(arenaConsumeInterval)
 		select {
@@ -302,7 +353,7 @@ func handleEnhancedArenaConnection(
 				}
 			}
 			if ctx.Err() == nil {
-				writeArenaControlError(conn, "rw_attempt_expired")
+				sendError("rw_attempt_expired")
 			}
 			return nil, false
 		case <-timer.C:
@@ -421,11 +472,15 @@ func writeArenaControlMessage(conn net.Conn, value any) error {
 }
 
 func writeArenaControlError(conn net.Conn, code string) {
+	writeRWControlError(conn, 1, code)
+}
+
+func writeRWControlError(conn net.Conn, version int, code string) {
 	payload, err := json.Marshal(struct {
 		Version int    `json:"v"`
 		Type    string `json:"type"`
 		Code    string `json:"code"`
-	}{Version: 1, Type: "error", Code: code})
+	}{Version: version, Type: "error", Code: code})
 	if err != nil || len(payload) > arenaControlFrameLimit {
 		return
 	}

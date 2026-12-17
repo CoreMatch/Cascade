@@ -42,11 +42,11 @@ type RWArenaGrant struct {
 }
 
 type RWArenaClient struct {
-	apiURL, issuer, resource, clientID, secret string
-	http                                       *http.Client
-	mu                                         sync.Mutex
-	token                                      string
-	refreshAt                                  time.Time
+	apiURL, issuer, resource, clientID, secret, scope string
+	http                                              *http.Client
+	mu                                                sync.Mutex
+	token                                             string
+	refreshAt                                         time.Time
 }
 
 type RWArenaDecisionError struct {
@@ -70,7 +70,7 @@ func NewRWArenaClient(apiURL, issuer, resource, clientID, secret string) (*RWAre
 	}
 	return &RWArenaClient{
 		apiURL: strings.TrimRight(apiURL, "/"), issuer: strings.TrimRight(issuer, "/"),
-		resource: resource, clientID: clientID, secret: secret,
+		resource: resource, clientID: clientID, secret: secret, scope: rwArenaServiceScopes,
 		http: &http.Client{Timeout: 3 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		}},
@@ -187,7 +187,7 @@ func (c *RWArenaClient) credential(ctx context.Context) (string, error) {
 	form := url.Values{
 		"grant_type": {"client_credentials"},
 		"resource":   {c.resource},
-		"scope":      {rwArenaServiceScopes},
+		"scope":      {c.scope},
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.issuer+"/oauth/token", strings.NewReader(form.Encode()))
 	if err != nil {

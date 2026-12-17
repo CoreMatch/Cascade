@@ -72,6 +72,8 @@ type CompetitionConfig struct {
 }
 
 type RWArenaConfig struct {
+	ArmorialIssuer        string `yaml:"armorial_issuer,omitempty"`
+	ArmorialIdentityKey   string `yaml:"-" json:"-"`
 	Enabled               bool   `yaml:"enabled"`
 	PublishLobby          bool   `yaml:"publish_lobby"`
 	Certificate           string `yaml:"certificate"`
@@ -409,6 +411,9 @@ func applyEnvOverrides(cfg *Config) {
 	}
 	if v, ok := lookupEnv("RWGIN_RW_ARENA_VERIFIER_SECRET"); ok {
 		cfg.RWArena.VerifierKey = v
+	}
+	if v := os.Getenv("RW_ARMORIAL_IDENTITY_KEY"); v != "" {
+		cfg.RWArena.ArmorialIdentityKey = v
 	}
 	if v, ok := lookupEnv("RWGIN_GAME_ADDR"); ok {
 		cfg.GameListenAddr = v

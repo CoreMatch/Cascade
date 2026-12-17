@@ -40,6 +40,7 @@ type session struct {
 	publicationIngress    *publicationIngress
 	hostedEntry           *hostedTicket
 	arenaAdmission        *arenaAdmission
+	nativePlayerID        string
 	arenaServerUUID       string
 	arenaUUIDVerified     atomic.Bool
 	arenaVerified         atomic.Bool
@@ -132,10 +133,18 @@ func (s *session) clientToBackend(ctx context.Context) error {
 			if s.arenaServerUUID != "" && !s.arenaUUIDVerified.Load() {
 				return errors.New("Enhanced registration arrived before server UUID verification")
 			}
-			if err := s.bindRegisteredPlayer(ctx, packet.Body); err != nil {
+			projected, err := s.projectArmorialRegistration(packet)
+			if err != nil {
+				s.kick("Player identity could not be verified")
+				return err
+			}
+			if err := s.bindRegisteredPlayer(ctx, projected.Body); err != nil {
 				s.logBindFailure(err)
 				s.kick("Player identity could not be verified")
 				return err
+			}
+			if projectedErr := s.forwardArmorialRegistration(projected); projectedErr != nil {
+				return projectedErr
 			}
 			s.bound.Store(true)
 			s.emitPlayerRegistered()
@@ -145,6 +154,9 @@ func (s *session) clientToBackend(ctx context.Context) error {
 				s.beginLobbySelection(ctx)
 			}
 			s.maybeRouteToMatch(ctx)
+			if s.isArmorial() {
+				continue
+			}
 		} else if !s.bound.Load() {
 			return errors.New("client sent game data before identity binding")
 		}
@@ -213,7 +225,12 @@ func (s *session) bindRegisteredPlayer(ctx context.Context, body []byte) error {
 	s.playerID = playerID
 	s.playerName = name
 	s.locale = i18n.LangEN
-	if s.arenaAdmission != nil {
+	if s.isArmorial() {
+		s.authenticated = true
+		s.arenaVerified.Store(true)
+	} else if len(s.server.armorialKey) != 0 && armorialReservedID(playerID) {
+		return errors.New("game player ID is reserved for verified profiles")
+	} else if s.arenaAdmission != nil {
 		if err := s.bindArenaPlayer(ctx, name, playerID); err != nil {
 			return err
 		}

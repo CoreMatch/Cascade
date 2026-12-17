@@ -192,25 +192,61 @@ func DecodeChatReceive(body []byte) (string, error) {
 	return r.String()
 }
 
-func DecodeRegister(body []byte) (name, playerID string, err error) {
+type registrationFields struct {
+	name, playerID                     string
+	nameStart, nameEnd, idStart, idEnd int
+}
+
+func readRegistration(body []byte) (f registrationFields, err error) {
 	r := NewReader(body)
 	if _, err = r.String(); err != nil {
-		return "", "", err
+		return f, err
 	}
 	if err = r.Skip(12); err != nil {
-		return "", "", err
+		return f, err
 	}
-	if name, err = r.String(); err != nil {
-		return "", "", err
+	f.nameStart = r.off
+	if f.name, err = r.String(); err != nil {
+		return f, err
 	}
+	f.nameEnd = r.off
 	if _, err = r.MaybeString(); err != nil {
-		return "", "", err
+		return f, err
 	}
 	if _, err = r.String(); err != nil {
-		return "", "", err
+		return f, err
 	}
-	playerID, err = r.String()
-	return name, playerID, err
+	f.idStart = r.off
+	f.playerID, err = r.String()
+	f.idEnd = r.off
+	return f, err
+}
+
+func DecodeRegister(body []byte) (name, playerID string, err error) {
+	f, err := readRegistration(body)
+	return f.name, f.playerID, err
+}
+
+// WithRegisterIdentity preserves every field except the native display name and ID.
+func WithRegisterIdentity(packet Packet, name, playerID string) (Packet, error) {
+	if packet.Type != TypeRegisterPlayer {
+		return Packet{}, fmt.Errorf("expected registration packet")
+	}
+	f, err := readRegistration(packet.Body)
+	if err != nil {
+		return Packet{}, err
+	}
+	w := NewWriter()
+	w.Raw(packet.Body[:f.nameStart])
+	if err := w.String(name); err != nil {
+		return Packet{}, err
+	}
+	w.Raw(packet.Body[f.nameEnd:f.idStart])
+	if err := w.String(playerID); err != nil {
+		return Packet{}, err
+	}
+	w.Raw(packet.Body[f.idEnd:])
+	return w.Packet(packet.Type), nil
 }
 
 type PreregisterInfo struct {

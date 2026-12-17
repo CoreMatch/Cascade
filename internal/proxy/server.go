@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log"
@@ -58,6 +59,8 @@ type Server struct {
 	competition  *competitionService
 	arenaTLS     *tls.Config
 	arenaAPI     rwArenaAdmissionClient
+	armorialAPI  rwArmorialAdmission
+	armorialKey  []byte
 	arenaRollout arenaRollout
 	arenaPortsMu sync.RWMutex
 	arenaPorts   map[int]context.Context
@@ -85,7 +88,9 @@ func NewServer(cfg config.Config, logger *log.Logger, db database.Store, rdb *re
 	if err != nil {
 		return nil, err
 	}
-	var arenaAPI *auth.RWArenaClient
+	var arenaAPI rwArenaAdmissionClient
+	var armorialAPI rwArmorialAdmission
+	var armorialKey []byte
 	if settings := cfg.RWArena; settings.Enabled {
 		if !auth.ValidArenaResource(settings.Resource) || settings.Resource == settings.AuthorizationResource ||
 			settings.Principal == "" || settings.VerifierID == "" || settings.VerifierKey == "" ||
@@ -93,18 +98,28 @@ func NewServer(cfg config.Config, logger *log.Logger, db database.Store, rdb *re
 			settings.AuthorizationClientID == settings.VerifierID {
 			return nil, fmt.Errorf("configure rw_arena: independent management, authorization and verifier credentials are required")
 		}
-		arenaAPI, err = auth.NewRWArenaClient(
-			settings.APIURL, cfg.HRPAuthURL, settings.AuthorizationResource,
-			settings.AuthorizationClientID, settings.ServiceKey,
-		)
+		if settings.ArmorialIssuer == "" {
+			arenaAPI, err = auth.NewRWArenaClient(settings.APIURL, cfg.HRPAuthURL, settings.AuthorizationResource,
+				settings.AuthorizationClientID, settings.ServiceKey)
+		} else {
+			if strings.TrimRight(settings.APIURL, "/") != settings.AuthorizationResource || arenaNativeServerUUID(cfg) == "" {
+				return nil, errors.New("Armorial RW requires the satellite resource and a pinned native server UUID")
+			}
+			armorialKey, err = hex.DecodeString(settings.ArmorialIdentityKey)
+			if err != nil || len(armorialKey) != 32 {
+				return nil, errors.New("Armorial RW requires a 32-byte identity key")
+			}
+			armorialAPI, err = auth.NewRWArmorialClient(settings.APIURL, cfg.HRPAuthURL, settings.ArmorialIssuer,
+				settings.Deployment, settings.AuthorizationClientID, settings.ServiceKey)
+		}
 		if err != nil {
-			return nil, fmt.Errorf("configure rw_arena authorization client: %w", err)
+			return nil, fmt.Errorf("configure RW authorization client: %w", err)
 		}
 	}
 	server := &Server{
 		cfg: cfg, logger: logger, db: db, rdb: cache, auth: authClient,
 		directory: directory, signer: signer, mcaRouter: router, plugins: plugins,
-		arenaTLS: arenaTLS, arenaAPI: arenaAPI,
+		arenaTLS: arenaTLS, arenaAPI: arenaAPI, armorialAPI: armorialAPI, armorialKey: armorialKey,
 		arenaRollout: arenaRollout{
 			negotiating: arenaTLS != nil, publishing: arenaTLS != nil && cfg.RWArena.PublishLobby,
 		},
@@ -239,7 +254,7 @@ func (s *Server) serveGame(ctx context.Context, ln net.Listener, forcedBackendID
 				return
 			}
 			if enhanced {
-				admission, ok := handleEnhancedArenaConnection(ctx, stream, s.cfg, forcedBackendID, s.arenaAPI, s.liveArenaTransferPorts, func() bool {
+				admission, ok := handleRWConnection(ctx, stream, s.cfg, forcedBackendID, s.arenaAPI, s.armorialAPI, s.liveArenaTransferPorts, func() bool {
 					_, publishing := s.arenaRollout.snapshot()
 					return publishing
 				})
@@ -324,7 +339,7 @@ func (s *Server) ArenaLobbyObservation() (backend.ArenaLobbyObservation, error) 
 
 func (s *Server) liveArenaTransferPorts() ([]int, bool) {
 	main := arenaMainTransferPort(s.cfg)
-	if s.arenaTLS == nil || s.arenaAPI == nil || s.db == nil || main == 0 {
+	if s.arenaTLS == nil || (s.armorialAPI == nil && (s.arenaAPI == nil || s.db == nil)) || main == 0 {
 		return nil, false
 	}
 	ports, ok := arenaTransferPorts(s.cfg)
@@ -412,6 +427,15 @@ func (s *Server) handleRoutedConnectionWithArena(ctx context.Context, clientConn
 	}
 	if first.Type != protocol.TypePreregisterReceive {
 		return
+	}
+	armorial := arena != nil && arena.profile != nil
+	if armorial {
+		hello, err := protocol.DecodePreregister(first.Body)
+		if err != nil || hello.ClientVersion != 176 ||
+			(hello.Query != "" && (!arena.transfer || !strings.HasPrefix(hello.Query, jumpRoomSelectorPrefix))) {
+			s.sendKick(clientConn, "Armorial RW requires the selected lobby and game build")
+			return
+		}
 	}
 
 	// The main listener routes by the preregistration query. A jump port
@@ -503,7 +527,7 @@ func (s *Server) handleRoutedConnectionWithArena(ctx context.Context, clientConn
 				return
 			}
 		} else {
-			lobbyRoomChooser = s.cfg.RequireChatSignIn && s.cfg.LobbyRoomChooser && strings.TrimSpace(info.Query) == ""
+			lobbyRoomChooser = (s.cfg.RequireChatSignIn || armorial) && s.cfg.LobbyRoomChooser && strings.TrimSpace(info.Query) == ""
 			upstream, err = s.directory.RouteInitial(info.Query)
 			if err != nil {
 				s.sendKick(clientConn, "No available backend")
