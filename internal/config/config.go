@@ -109,6 +109,9 @@ type BackendConfig struct {
 	// JumpBindHost restricts the local jump listener without changing the
 	// advertised target. Empty preserves the wildcard bind.
 	JumpBindHost string `yaml:"jump_bind_host,omitempty" json:"jumpBindHost,omitempty"`
+	// RWArenaNativeServerUUID is the value sent to build 176 in preregistration.
+	// It stays private to Cascade and is required for Enhanced transfers.
+	RWArenaNativeServerUUID string `yaml:"rw_arena_native_server_uuid,omitempty" json:"-"`
 }
 
 // Config holds all runtime configuration.

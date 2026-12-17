@@ -220,6 +220,29 @@ type PreregisterInfo struct {
 	PlayerName    string
 }
 
+// DecodePreregisterServerUUID reads the identity value used by RW build 176.
+// Packet version 1 and later carry the native server UUID after the server name.
+func DecodePreregisterServerUUID(body []byte) (string, error) {
+	r := NewReader(body)
+	if _, err := r.String(); err != nil {
+		return "", err
+	}
+	version, err := r.Int32()
+	if err != nil {
+		return "", err
+	}
+	if version < 1 {
+		return "", fmt.Errorf("preregistration response has no server UUID")
+	}
+	if err := r.Skip(8); err != nil {
+		return "", err
+	}
+	if _, err := r.String(); err != nil {
+		return "", err
+	}
+	return r.String()
+}
+
 func DecodePreregister(body []byte) (PreregisterInfo, error) {
 	r := NewReader(body)
 	var info PreregisterInfo

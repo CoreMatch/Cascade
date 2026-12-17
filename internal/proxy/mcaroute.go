@@ -226,6 +226,10 @@ func (s *session) routeToBackend(d mcacascade.Decision, locale string) {
 			s.sessionID, s.playerID, backendID)
 		return
 	}
+	if s.arenaVerified.Load() && !arenaBackendCompatible(s.server.cfg, backendID) {
+		s.reply(i18n.T(locale, "msg.route_target_unready"))
+		return
+	}
 	if !s.server.directory.BackendHealthy(backendID) {
 		s.logMatchRoute("target_unhealthy", "[mca] WARN session %s player %s: target backend %s not healthy, staying in lobby",
 			s.sessionID, s.playerID, backendID)

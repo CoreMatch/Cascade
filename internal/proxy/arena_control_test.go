@@ -65,10 +65,15 @@ func TestReadArenaHelloRejectsMalformedFrames(t *testing.T) {
 func TestValidateArenaHelloBindsConfiguredSelection(t *testing.T) {
 	local := arenaControlLocalConn{Conn: nil, addr: &net.TCPAddr{Port: 5123}}
 	cfg := config.Config{
-		PublicGameHost: "cascade.example",
-		GameListenAddr: ":5123",
-		RWArena:        config.RWArenaConfig{Lobby: "avalon"},
-		Backends:       []config.BackendConfig{{ID: "backend-a", JumpPort: 5124}},
+		PublicGameHost:   "cascade.example",
+		GameListenAddr:   ":5123",
+		DefaultBackendID: "backend-a",
+		RWArena:          config.RWArenaConfig{Lobby: "avalon"},
+		Backends: []config.BackendConfig{
+			{ID: "backend-a", JumpPort: 5124, RWArenaNativeServerUUID: "verified-server"},
+			{ID: "backend-b", JumpPort: 5125, RWArenaNativeServerUUID: "different-server"},
+			{ID: "backend-c", JumpPort: 5126},
+		},
 	}
 	hello := arenaHello{LobbyID: "avalon", Host: "CASCADE.EXAMPLE.", Port: 5123}
 	if code := validateArenaHello(hello, local, cfg, ""); code != "" {
@@ -97,6 +102,13 @@ func TestValidateArenaHelloBindsConfiguredSelection(t *testing.T) {
 	if code := validateArenaHello(transfer, jumpConn, cfg, "backend-a"); code != "" {
 		t.Fatalf("valid jump transfer refused: %s", code)
 	}
+	for _, backend := range cfg.Backends[1:] {
+		transfer.Port = backend.JumpPort
+		jumpConn.addr = &net.TCPAddr{Port: backend.JumpPort}
+		if code := validateArenaHello(transfer, jumpConn, cfg, backend.ID); code != "rw_selection_invalid" {
+			t.Fatalf("unverified jump accepted for %s: %q", backend.ID, code)
+		}
+	}
 	transfer.Port = 5123
 	if code := validateArenaHello(transfer, local, cfg, ""); code != "" {
 		t.Fatalf("valid return transfer refused: %s", code)
@@ -109,6 +121,14 @@ func TestValidateArenaHelloBindsConfiguredSelection(t *testing.T) {
 	if ports, ok := arenaTransferPorts(cfg); !ok || len(ports) != 2 || ports[0] != 5123 || ports[1] != 5124 {
 		t.Fatalf("unexpected transfer ports: %v, ok=%t", ports, ok)
 	}
+	unconfigured = cfg
+	unconfigured.DefaultBackendID = "backend-c"
+	if ports, ok := arenaTransferPorts(unconfigured); !ok || len(ports) != 0 {
+		t.Fatalf("transfers advertised without a verified default UUID: %v, ok=%t", ports, ok)
+	}
+	if code := validateArenaHello(transfer, local, unconfigured, ""); code != "rw_selection_invalid" {
+		t.Fatalf("unverified main transfer accepted: %q", code)
+	}
 }
 
 func TestEnhancedArenaHandlerRegistersAndConsumesBeforeReady(t *testing.T) {
@@ -116,10 +136,11 @@ func TestEnhancedArenaHandlerRegistersAndConsumesBeforeReady(t *testing.T) {
 	defer server.Close()
 	defer client.Close()
 	cfg := config.Config{
-		PublicGameHost: "cascade.example",
-		GameListenAddr: ":5123",
-		RWArena:        config.RWArenaConfig{Lobby: "avalon"},
-		Backends:       []config.BackendConfig{{ID: "backend-a", JumpPort: 5124}},
+		PublicGameHost:   "cascade.example",
+		GameListenAddr:   ":5123",
+		DefaultBackendID: "backend-a",
+		RWArena:          config.RWArenaConfig{Lobby: "avalon"},
+		Backends:         []config.BackendConfig{{ID: "backend-a", JumpPort: 5124, RWArenaNativeServerUUID: "verified-server"}},
 	}
 	serverConn := arenaControlLocalConn{Conn: server, addr: &net.TCPAddr{Port: 5123}}
 	api := &fakeArenaAdmissionClient{

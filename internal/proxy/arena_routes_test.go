@@ -8,6 +8,7 @@ import (
 	"log"
 	"net"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -24,11 +25,17 @@ func TestArenaReturnPinsCurrentLobbyAfterWithdrawal(t *testing.T) {
 	created := time.Now().UTC().Truncate(time.Second)
 	rooms := `[{"code":"LOBBY","players":1,"maxPlayers":8,"chatDiscoverable":true,"createdAt":"` + created.Format(time.RFC3339Nano) + `"}]`
 	control, game, forwarded := startJumpBackendWithBinding(t, "default", rooms, true)
+	jumpControl, jumpGame, _ := startJumpBackendWithBinding(t, "jump", `[{"code":"JUMP","maxPlayers":8}]`, true)
+	otherControl, otherGame, _ := startJumpBackendWithBinding(t, "other", `[{"code":"OTHER","maxPlayers":8}]`, true)
 	cfg := config.Config{
 		GameListenAddr: "127.0.0.1:5123", PublicGameHost: "cascade.example",
 		DefaultBackendID: "default", HealthIntervalSec: 1, RoomSnapshotIntervalSec: 1,
-		RWArena:  config.RWArenaConfig{Room: "LOBBY"},
-		Backends: []config.BackendConfig{{ID: "default", ControlURL: control, GameAddress: game, TrustMode: "open"}},
+		RWArena: config.RWArenaConfig{Room: "LOBBY"},
+		Backends: []config.BackendConfig{
+			{ID: "default", ControlURL: control, GameAddress: game, TrustMode: "open", RWArenaNativeServerUUID: "verified-server"},
+			{ID: "jump", ControlURL: jumpControl, GameAddress: jumpGame, TrustMode: "open", JumpPort: 5124, RWArenaNativeServerUUID: "verified-server"},
+			{ID: "other", ControlURL: otherControl, GameAddress: otherGame, TrustMode: "open", JumpPort: 5125, RWArenaNativeServerUUID: "different-server"},
+		},
 	}
 	dir, err := backend.NewDirectory(cfg)
 	if err != nil {
@@ -39,7 +46,7 @@ func TestArenaReturnPinsCurrentLobbyAfterWithdrawal(t *testing.T) {
 		cfg: cfg, directory: dir, logger: log.New(io.Discard, "", 0),
 		db: &arenaRouteTestStore{}, arenaTLS: &tls.Config{}, arenaAPI: &fakeArenaAdmissionClient{},
 		arenaRollout: arenaRollout{negotiating: true},
-		arenaPorts:   map[int]context.Context{5123: t.Context()},
+		arenaPorts:   map[int]context.Context{5123: t.Context(), 5124: t.Context()},
 	}
 	var lobby backend.JumpRoom
 	waitUntil(t, 3*time.Second, func() bool {
@@ -48,8 +55,8 @@ func TestArenaReturnPinsCurrentLobbyAfterWithdrawal(t *testing.T) {
 		return ok
 	})
 	source := &session{server: s, backendClient: &backend.Client{ID: "jump"}}
-	if len(source.roomRoutes()) != 0 {
-		t.Fatal("stock player can see the Enhanced return route")
+	if routes := source.roomRoutes(); len(routes) != 1 || routes[0].Code != "OTHER" {
+		t.Fatalf("stock routes should include OTHER and exclude the Enhanced return: %v", routes)
 	}
 	source.arenaVerified.Store(true)
 	if routes := source.roomRoutes(); len(routes) != 1 || routeKey(routes[0]) != routeKey(lobby) {
@@ -109,6 +116,59 @@ func TestArenaReturnPinsCurrentLobbyAfterWithdrawal(t *testing.T) {
 	}
 }
 
+func TestEnhancedChecksNativeServerUUIDBeforeForwardingPreregistration(t *testing.T) {
+	for _, tc := range []struct {
+		name, expected, actual string
+		wantKick               bool
+	}{
+		{name: "compatible", expected: "verified-server", actual: "verified-server"},
+		{name: "backend drift", expected: "verified-server", actual: "different-server", wantKick: true},
+		{name: "stock", actual: "different-server"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			player, downstream := net.Pipe()
+			upstream, game := net.Pipe()
+			defer player.Close()
+			defer downstream.Close()
+			defer upstream.Close()
+			defer game.Close()
+			deadline := time.Now().Add(time.Second)
+			for _, conn := range []net.Conn{player, downstream, upstream, game} {
+				_ = conn.SetDeadline(deadline)
+			}
+			sess := &session{server: &Server{}, client: downstream, backend: upstream, writeMu: new(sync.Mutex), arenaServerUUID: tc.expected}
+			done := make(chan error, 1)
+			go func() { done <- sess.backendToClient(t.Context()) }()
+			w := protocol.NewWriter()
+			if err := w.String("com.corrodinggames.rts"); err != nil {
+				t.Fatal(err)
+			}
+			w.Int32(2)
+			w.Int32(176)
+			w.Int32(0)
+			if err := w.String("Avalon"); err != nil {
+				t.Fatal(err)
+			}
+			if err := w.String(tc.actual); err != nil {
+				t.Fatal(err)
+			}
+			if err := protocol.WritePacket(game, w.Packet(protocol.TypePreregister)); err != nil {
+				t.Fatal(err)
+			}
+			packet, err := protocol.ReadPacket(player)
+			want := int32(protocol.TypePreregister)
+			if tc.wantKick {
+				want = protocol.TypeKick
+			}
+			if err != nil || packet.Type != want || sess.arenaUUIDVerified.Load() != (tc.expected != "" && !tc.wantKick) {
+				t.Fatalf("got packet type %d, UUID verified %t, error %v", packet.Type, sess.arenaUUIDVerified.Load(), err)
+			}
+			_ = game.Close()
+			<-done
+		})
+	}
+}
+
 func TestArenaProjectionRequiresEveryLiveTLSRoute(t *testing.T) {
 	main, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -122,8 +182,11 @@ func TestArenaProjectionRequiresEveryLiveTLSRoute(t *testing.T) {
 	defer jump.Close()
 	jumpPort := jump.Addr().(*net.TCPAddr).Port
 	cfg := config.Config{
-		GameListenAddr: main.Addr().String(),
-		Backends:       []config.BackendConfig{{ID: "backend-a", JumpPort: jumpPort}},
+		GameListenAddr:   main.Addr().String(),
+		DefaultBackendID: "backend-a",
+		Backends: []config.BackendConfig{
+			{ID: "backend-a", JumpPort: jumpPort, RWArenaNativeServerUUID: "verified-server"},
+		},
 	}
 	ready := &Server{
 		cfg: cfg, db: &arenaRouteTestStore{}, arenaTLS: &tls.Config{}, arenaAPI: &fakeArenaAdmissionClient{},
@@ -200,7 +263,9 @@ func TestArenaWithdrawalDrainsLiveTLSWithoutClosingListener(t *testing.T) {
 	s := &Server{
 		cfg: config.Config{
 			GameListenAddr: ln.Addr().String(), PublicGameHost: clientTLS.ServerName,
-			RWArena: config.RWArenaConfig{Lobby: "avalon"},
+			DefaultBackendID: "backend-a",
+			RWArena:          config.RWArenaConfig{Lobby: "avalon"},
+			Backends:         []config.BackendConfig{{ID: "backend-a", RWArenaNativeServerUUID: "verified-server"}},
 		},
 		arenaTLS: serverTLS, db: &arenaRouteTestStore{},
 		arenaAPI:     &fakeArenaAdmissionClient{grant: &auth.RWArenaGrant{CoreUUID: "core"}},

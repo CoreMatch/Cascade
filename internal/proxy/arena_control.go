@@ -177,7 +177,8 @@ func validateArenaHello(hello arenaHello, conn net.Conn, cfg config.Config, forc
 		return "rw_selection_invalid"
 	}
 	if forcedBackendID == "" {
-		if hello.PreviousAttemptID != "" && arenaMainTransferPort(cfg) != local.Port {
+		if hello.PreviousAttemptID != "" && (arenaMainTransferPort(cfg) != local.Port ||
+			arenaNativeServerUUID(cfg) == "") {
 			return "rw_selection_invalid"
 		}
 		return ""
@@ -186,7 +187,8 @@ func validateArenaHello(hello arenaHello, conn net.Conn, cfg config.Config, forc
 		return "rw_selection_invalid"
 	}
 	for _, backend := range cfg.Backends {
-		if backend.ID == forcedBackendID && backend.JumpPort == local.Port {
+		if backend.ID == forcedBackendID && backend.JumpPort == local.Port &&
+			arenaBackendCompatible(cfg, backend.ID) {
 			return ""
 		}
 	}
@@ -322,10 +324,16 @@ func newRWArenaAttempt() (auth.RWArenaAttempt, error) {
 
 func arenaTransferPorts(cfg config.Config) ([]int, bool) {
 	set := make(map[int]struct{})
+	if arenaNativeServerUUID(cfg) == "" {
+		return []int{}, true
+	}
 	if port := arenaMainTransferPort(cfg); port != 0 {
 		set[port] = struct{}{}
 	}
 	for _, backend := range cfg.Backends {
+		if !arenaBackendCompatible(cfg, backend.ID) {
+			continue
+		}
 		if backend.JumpPort > 65535 {
 			return nil, false
 		}
@@ -342,6 +350,28 @@ func arenaTransferPorts(cfg config.Config) ([]int, bool) {
 	}
 	sort.Ints(ports)
 	return ports, true
+}
+
+func arenaNativeServerUUID(cfg config.Config) string {
+	for _, backend := range cfg.Backends {
+		if backend.ID == cfg.DefaultBackendID && strings.TrimSpace(backend.RWArenaNativeServerUUID) != "" {
+			return backend.RWArenaNativeServerUUID
+		}
+	}
+	return ""
+}
+
+func arenaBackendCompatible(cfg config.Config, backendID string) bool {
+	expected := arenaNativeServerUUID(cfg)
+	if expected == "" {
+		return false
+	}
+	for _, backend := range cfg.Backends {
+		if backend.ID == backendID {
+			return backend.RWArenaNativeServerUUID == expected
+		}
+	}
+	return false
 }
 
 func arenaMainTransferPort(cfg config.Config) int {

@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -39,6 +40,8 @@ type session struct {
 	publicationIngress    *publicationIngress
 	hostedEntry           *hostedTicket
 	arenaAdmission        *arenaAdmission
+	arenaServerUUID       string
+	arenaUUIDVerified     atomic.Bool
 	arenaVerified         atomic.Bool
 	bound                 atomic.Bool
 	guidanceIdentity      atomic.Pointer[guidanceIdentity]
@@ -126,6 +129,9 @@ func (s *session) clientToBackend(ctx context.Context) error {
 			if s.bound.Load() {
 				return errors.New("duplicate player registration packet")
 			}
+			if s.arenaServerUUID != "" && !s.arenaUUIDVerified.Load() {
+				return errors.New("Enhanced registration arrived before server UUID verification")
+			}
 			if err := s.bindRegisteredPlayer(ctx, packet.Body); err != nil {
 				s.logBindFailure(err)
 				s.kick("Player identity could not be verified")
@@ -169,6 +175,14 @@ func (s *session) backendToClient(ctx context.Context) error {
 		}
 		if !s.bound.Load() && packet.Type != protocol.TypePreregister {
 			return errors.New("backend sent game data before identity binding")
+		}
+		if s.arenaServerUUID != "" && packet.Type == protocol.TypePreregister {
+			actual, err := protocol.DecodePreregisterServerUUID(packet.Body)
+			if err != nil || actual != s.arenaServerUUID {
+				s.kick("Enhanced room is unavailable")
+				return errors.New("Enhanced backend server UUID mismatch")
+			}
+			s.arenaUUIDVerified.Store(true)
 		}
 		s.writeMu.Lock()
 		err = writeFull(s.client, raw)
@@ -265,6 +279,9 @@ func (s *session) bindArenaPlayer(ctx context.Context, name, gameUUID string) er
 	}
 	if binding != nil && (binding.CBH != 0 || binding.HAUserUUID != "") {
 		return errors.New("Arena identity binding is inconsistent")
+	}
+	if admission.transfer {
+		return errors.New("Enhanced transfer requires an existing Arena identity binding")
 	}
 	if err := s.server.db.SubmitRWArenaBinding(
 		admission.attempt.ID, admission.grant.CoreUUID, admission.grant.LaunchID,
@@ -940,7 +957,16 @@ func (s *session) roomRoutes() []backend.JumpRoom {
 		return nil
 	}
 	routes := s.server.directory.JumpRooms(s.backendClient.ID)
-	if s.arenaVerified.Load() && s.backendClient.ID != s.server.cfg.DefaultBackendID {
+	if !s.arenaVerified.Load() {
+		return routes
+	}
+	if !arenaBackendCompatible(s.server.cfg, s.backendClient.ID) {
+		return nil
+	}
+	routes = slices.DeleteFunc(routes, func(room backend.JumpRoom) bool {
+		return !arenaBackendCompatible(s.server.cfg, room.Backend.ID)
+	})
+	if s.backendClient.ID != s.server.cfg.DefaultBackendID {
 		if lobby, ok := s.server.arenaLobbyReturn(); ok {
 			for i, route := range routes {
 				if route.Backend == lobby.Backend {

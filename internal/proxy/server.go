@@ -323,7 +323,8 @@ func (s *Server) ArenaLobbyObservation() (backend.ArenaLobbyObservation, error) 
 }
 
 func (s *Server) liveArenaTransferPorts() ([]int, bool) {
-	if s.arenaTLS == nil || s.arenaAPI == nil || s.db == nil || arenaMainTransferPort(s.cfg) == 0 {
+	main := arenaMainTransferPort(s.cfg)
+	if s.arenaTLS == nil || s.arenaAPI == nil || s.db == nil || main == 0 {
 		return nil, false
 	}
 	ports, ok := arenaTransferPorts(s.cfg)
@@ -332,6 +333,9 @@ func (s *Server) liveArenaTransferPorts() ([]int, bool) {
 	}
 	s.arenaPortsMu.RLock()
 	defer s.arenaPortsMu.RUnlock()
+	if ctx := s.arenaPorts[main]; ctx == nil || ctx.Err() != nil {
+		return nil, false
+	}
 	for _, port := range ports {
 		if ctx := s.arenaPorts[port]; ctx == nil || ctx.Err() != nil {
 			return nil, false
@@ -503,6 +507,14 @@ func (s *Server) handleRoutedConnectionWithArena(ctx context.Context, clientConn
 			}
 		}
 	}
+	var arenaServerUUID string
+	if arena != nil {
+		arenaServerUUID = arenaNativeServerUUID(s.cfg)
+		if (arena.transfer || arenaServerUUID != "") && !arenaBackendCompatible(s.cfg, upstream.ID) {
+			s.sendKick(clientConn, "Enhanced room is unavailable")
+			return
+		}
+	}
 	sessionID, err := backend.NewSessionID()
 	if err != nil {
 		return
@@ -527,7 +539,7 @@ func (s *Server) handleRoutedConnectionWithArena(ctx context.Context, clientConn
 		server: s, client: clientConn, backend: backendConn,
 		backendClient: upstream, sessionID: sessionID, expectedRoom: expectedRoom, expectedRoomCreatedAt: expectedRoomCreatedAt, publicationIngress: ingress,
 		writeMu: &sync.Mutex{}, lobbyRoomChooser: lobbyRoomChooser,
-		hostedEntry: hostedEntry, arenaAdmission: arena,
+		hostedEntry: hostedEntry, arenaAdmission: arena, arenaServerUUID: arenaServerUUID,
 	}
 	sess.run(ctx)
 }
