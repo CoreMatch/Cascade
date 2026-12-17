@@ -12,7 +12,9 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -21,11 +23,29 @@ import (
 	"cascade/internal/config"
 	"cascade/internal/database"
 	"cascade/internal/protocol"
+	"cascade/internal/redis"
 )
 
 func TestEnhancedFirstUseRegistrationRequiresDurableConsent(t *testing.T) {
 	const core, gameID, name = "0123456789abcdef0123456789abcdef", "native-test-identity", "Fixture Player"
+	const staleOwner = "fedcba9876543210fedcba9876543210"
 	logger := log.New(io.Discard, "", 0)
+	var cache authCache = &fakeAuthCache{}
+	if addr := os.Getenv("CASCADE_TEST_REDIS_ADDR"); addr != "" {
+		realCache, err := redis.New(addr, "", 0, fmt.Sprintf("cascade-arena-test:%d:", time.Now().UnixNano()), logger)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { realCache.Close() })
+		cache = realCache
+	}
+	if err := cache.SetAuthenticated(gameID, staleOwner, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if owner, ok := cache.IsAuthenticated(gameID); !ok || owner != staleOwner {
+		t.Fatal("quick-login cache was not seeded with a conflicting owner")
+	}
+	observedCache := &arenaObservedAuthCache{authCache: cache}
 	store, err := database.NewGORMStore(database.DBConfig{Type: "sqlite", DSN: filepath.Join(t.TempDir(), "cascade.db")}, logger)
 	if err != nil {
 		t.Fatal(err)
@@ -79,7 +99,7 @@ func TestEnhancedFirstUseRegistrationRequiresDurableConsent(t *testing.T) {
 	}
 	admission := &fakeArenaAdmissionClient{grant: &auth.RWArenaGrant{CoreUUID: core, LaunchID: launch.ID}}
 	server := &Server{
-		cfg: cfg, logger: logger, db: store, directory: directory,
+		cfg: cfg, logger: logger, db: store, rdb: observedCache, directory: directory,
 		signer:   &tokenSigner{issuer: "fixture", keyID: "test-key", key: key},
 		arenaTLS: serverTLS, arenaAPI: admission,
 		arenaRollout: arenaRollout{negotiating: true, publishing: true},
@@ -203,4 +223,25 @@ func TestEnhancedFirstUseRegistrationRequiresDurableConsent(t *testing.T) {
 	if admission.submitCalls != 1 || admission.submitUUID != gameID || admission.submitName != name || admission.consumeCalls != 2 {
 		t.Fatal("expected one correlated consent and two independent admissions")
 	}
+	if reads, writes := observedCache.reads.Load(), observedCache.writes.Load(); reads != 0 || writes != 0 {
+		t.Fatalf("Enhanced registration consulted or updated quick login: reads=%d writes=%d", reads, writes)
+	}
+	if owner, ok := cache.IsAuthenticated(gameID); !ok || owner != staleOwner {
+		t.Fatal("Enhanced registration changed the stock quick-login entry")
+	}
+}
+
+type arenaObservedAuthCache struct {
+	authCache
+	reads, writes atomic.Int32
+}
+
+func (c *arenaObservedAuthCache) IsAuthenticated(gameUUID string) (string, bool) {
+	c.reads.Add(1)
+	return c.authCache.IsAuthenticated(gameUUID)
+}
+
+func (c *arenaObservedAuthCache) SetAuthenticated(gameUUID, owner string, ttl time.Duration) error {
+	c.writes.Add(1)
+	return c.authCache.SetAuthenticated(gameUUID, owner, ttl)
 }
