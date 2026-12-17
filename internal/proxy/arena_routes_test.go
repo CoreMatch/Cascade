@@ -87,6 +87,10 @@ func TestArenaReturnPinsCurrentLobbyAfterWithdrawal(t *testing.T) {
 	current := jumpRoomSelector(lobby)
 	stale := lobby
 	stale.CreatedAt = created.Add(-time.Second)
+	const hostedKey = "stock-hosted-ticket"
+	s.hosted = &hostedLobby{tickets: map[string]*hostedTicket{
+		hostedKey: {room: &hostedRoom{}},
+	}}
 	for _, tc := range []struct {
 		name      string
 		admission *arenaAdmission
@@ -95,6 +99,7 @@ func TestArenaReturnPinsCurrentLobbyAfterWithdrawal(t *testing.T) {
 		{"plaintext", nil, current},
 		{"initial Enhanced", &arenaAdmission{}, current},
 		{"stale instance", &arenaAdmission{transfer: true}, jumpRoomSelector(stale)},
+		{"unverified hosted room", &arenaAdmission{transfer: true}, hostedSelectorPrefix + hostedKey},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			peer := preregister(tc.admission, tc.selector)
@@ -103,6 +108,9 @@ func TestArenaReturnPinsCurrentLobbyAfterWithdrawal(t *testing.T) {
 				t.Fatalf("expected rejection before backend selection: %v, %v", packet, err)
 			}
 		})
+	}
+	if s.hosted.useTicket(hostedKey) == nil {
+		t.Fatal("Enhanced admission consumed a stock hosted ticket")
 	}
 	preregister(&arenaAdmission{transfer: true}, current)
 	select {

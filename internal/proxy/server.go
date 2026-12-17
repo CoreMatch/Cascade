@@ -483,6 +483,10 @@ func (s *Server) handleRoutedConnectionWithArena(ctx context.Context, clientConn
 				return
 			}
 		} else if strings.HasPrefix(info.Query, hostedSelectorPrefix) {
+			if arena != nil {
+				s.sendKick(clientConn, "Enhanced room is unavailable")
+				return
+			}
 			if s.hosted != nil {
 				hostedEntry = s.hosted.useTicket(strings.TrimPrefix(info.Query, hostedSelectorPrefix))
 			}
