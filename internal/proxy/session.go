@@ -143,10 +143,12 @@ func (s *session) clientToBackend(ctx context.Context) error {
 				s.kick("Player identity could not be verified")
 				return err
 			}
+			// A backend may answer as soon as a successful registration is
+			// forwarded. Publish the completed identity bind before that write.
+			s.bound.Store(true)
 			if projectedErr := s.forwardArmorialRegistration(projected); projectedErr != nil {
 				return projectedErr
 			}
-			s.bound.Store(true)
 			s.emitPlayerRegistered()
 			if s.server.cfg.RequireChatSignIn && !s.authenticated {
 				s.beginInteractiveAuth()
