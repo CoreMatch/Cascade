@@ -1,6 +1,7 @@
 package database
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
@@ -8,15 +9,51 @@ import (
 	"io"
 	"log"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"gorm.io/gorm"
+	gormlogger "gorm.io/gorm/logger"
 )
 
 const (
 	testCoreA = "0123456789abcdef0123456789abcdef"
 	testCoreB = "abcdef0123456789abcdef0123456789"
 )
+
+func TestRWArenaConsentDoesNotTracePrivateValues(t *testing.T) {
+	store := migratedTestStore(t)
+	var output bytes.Buffer
+	store.db.Logger = gormlogger.New(log.New(&output, "", 0), gormlogger.Config{LogLevel: gormlogger.Info})
+
+	attempt, launch := testRWArenaOpaque(1), testRWArenaOpaque(2)
+	const gameID, name = "private-native-identity", "Private Display Name"
+	if err := store.SubmitRWArenaBinding(attempt, testCoreA, launch, "deployment-a", gameID, name); err != nil {
+		t.Fatal(err)
+	}
+	if state, err := store.ApplyRWArenaBindingDecision(attempt, testCoreA, "confirm"); err != nil || state != "confirmed" {
+		t.Fatalf("confirm = (%q, %v)", state, err)
+	}
+	// Make the terminal row eligible for purge without tracing the fixture.
+	if err := store.db.Session(&gorm.Session{Logger: gormlogger.Discard}).
+		Model(&RWArenaPendingBinding{}).Where("attempt_id = ?", attempt).
+		Update("purge_at", time.Now().UTC().Add(-time.Minute)).Error; err != nil {
+		t.Fatal(err)
+	}
+	if count, err := store.PurgeRWArenaBindings(256); err != nil || count != 1 {
+		t.Fatalf("purge = (%d, %v)", count, err)
+	}
+	for _, value := range []string{attempt, launch, testCoreA, gameID, name} {
+		if strings.Contains(output.String(), value) {
+			t.Fatal("RW consent SQL diagnostics included a private value")
+		}
+	}
+	if err := store.db.Exec("SELECT 1").Error; err != nil || !strings.Contains(output.String(), "SELECT 1") {
+		t.Fatal("general SQL tracing was not enabled")
+	}
+}
 
 func TestRWArenaBindingDecisionClaimsDurablyAndIsIdempotent(t *testing.T) {
 	store := migratedTestStore(t)

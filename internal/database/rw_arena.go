@@ -12,6 +12,7 @@ import (
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	gormlogger "gorm.io/gorm/logger"
 )
 
 var (
@@ -20,6 +21,11 @@ var (
 	ErrRWArenaBindingExpired  = errors.New("expired Arena binding attempt")
 	ErrRWArenaBindingConflict = errors.New("conflicting Arena binding decision")
 )
+
+// Consent queries and driver errors can contain private correlation and identity values.
+func (s *GORMStore) rwArenaConsentDB() *gorm.DB {
+	return s.db.Session(&gorm.Session{Logger: gormlogger.Discard})
+}
 
 func (s *GORMStore) SubmitRWArenaBinding(attemptID, coreUUID, launchID, deployment, gameUUID, gameName string) error {
 	if !validRWArenaOpaque(attemptID) || !validRWArenaCoreUUID(coreUUID) || !validRWArenaOpaque(launchID) ||
@@ -32,7 +38,7 @@ func (s *GORMStore) SubmitRWArenaBinding(attemptID, coreUUID, launchID, deployme
 		GameUUID: gameUUID, GameName: gameName, Decision: "pending",
 		ExpiresAt: now.Add(5 * time.Minute), PurgeAt: now.Add(10 * time.Minute),
 	}
-	return s.db.Transaction(func(tx *gorm.DB) error {
+	return s.rwArenaConsentDB().Transaction(func(tx *gorm.DB) error {
 		var existing RWArenaPendingBinding
 		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 			Where("attempt_id = ?", attemptID).Take(&existing).Error
@@ -74,7 +80,7 @@ func (s *GORMStore) ApplyRWArenaBindingDecision(attemptID, coreUUID, decision st
 		return "", ErrRWArenaBindingInvalid
 	}
 	var state string
-	err := s.db.Transaction(func(tx *gorm.DB) error {
+	err := s.rwArenaConsentDB().Transaction(func(tx *gorm.DB) error {
 		var pending RWArenaPendingBinding
 		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 			Where("attempt_id = ?", attemptID).Take(&pending).Error
@@ -176,8 +182,9 @@ func (s *GORMStore) PurgeRWArenaBindings(limit int) (int64, error) {
 	if limit < 1 || limit > 1000 {
 		limit = 256
 	}
+	db := s.rwArenaConsentDB()
 	var attempts []string
-	if err := s.db.Model(&RWArenaPendingBinding{}).
+	if err := db.Model(&RWArenaPendingBinding{}).
 		Where("purge_at <= ?", time.Now().UTC()).
 		Order("purge_at ASC").Limit(limit).Pluck("attempt_id", &attempts).Error; err != nil {
 		return 0, err
@@ -185,7 +192,7 @@ func (s *GORMStore) PurgeRWArenaBindings(limit int) (int64, error) {
 	if len(attempts) == 0 {
 		return 0, nil
 	}
-	result := s.db.Where("attempt_id IN ?", attempts).Delete(&RWArenaPendingBinding{})
+	result := db.Where("attempt_id IN ?", attempts).Delete(&RWArenaPendingBinding{})
 	return result.RowsAffected, result.Error
 }
 
