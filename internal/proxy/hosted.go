@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"math/big"
 	"net"
 	"net/url"
 	"sort"
@@ -154,14 +155,33 @@ func (s *session) reserveHostedRoom(ctx context.Context, manager *backend.Client
 	}
 	h := s.server.hosted
 	room := &hostedRoom{id: id, manager: manager, client: client, route: route, done: make(chan struct{})}
-	h.mu.Lock()
-	for room.code == "" || h.rooms[room.code] != nil {
-		room.code = rand.Text()[:8]
+	var directoryRooms []backend.Room
+	if s.server.directory != nil {
+		directoryRooms = s.server.directory.SnapshotRooms()
 	}
-	h.rooms[room.code] = room
-	h.mu.Unlock()
-	retained = true
-	return room, nil
+	reservedCodes := make(map[string]bool, len(directoryRooms))
+	for _, listed := range directoryRooms {
+		reservedCodes[strings.ToUpper(listed.Code)] = true
+	}
+
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	const digits = 10_000
+	for range 32 {
+		value, err := rand.Int(rand.Reader, big.NewInt(26*digits))
+		if err != nil {
+			return nil, err
+		}
+		n := value.Int64()
+		code := fmt.Sprintf("%c%04d", 'A'+n/digits, n%digits)
+		if h.rooms[code] == nil && !reservedCodes[code] {
+			room.code = code
+			h.rooms[code] = room
+			retained = true
+			return room, nil
+		}
+	}
+	return nil, errors.New("could not allocate a hosted room code")
 }
 
 func loopbackEndpoint(address string) bool {

@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -47,6 +48,9 @@ func TestHostedHandoffRequiresOneTimeTicketAndCreatorAdmission(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if !regexp.MustCompile(`^[A-Z][0-9]{4}$`).MatchString(room.code) {
+		t.Fatalf("invalid hosted room code %q", room.code)
+	}
 	if len(hosted.publicListings(ctx)) != 0 {
 		t.Fatal("a newly reserved room appeared in public listings")
 	}
@@ -70,7 +74,7 @@ func TestHostedHandoffRequiresOneTimeTicketAndCreatorAdmission(t *testing.T) {
 		break
 	}
 	hosted.mu.Unlock()
-	if !strings.Contains(string(jump.Body), hostedSelectorPrefix+key) || strings.Contains(string(jump.Body), room.code) {
+	if want := protocol.EncodeReconnect(hosted.lobbyAddress + "/" + hostedSelectorPrefix + key); string(jump.Body) != string(want.Body) {
 		t.Fatal("hosted reconnect did not use an opaque selector")
 	}
 	creator.hostedEntry = hosted.useTicket(key)
@@ -87,6 +91,19 @@ func TestHostedHandoffRequiresOneTimeTicketAndCreatorAdmission(t *testing.T) {
 	}
 	if listings := hosted.publicListings(ctx); len(listings) != 1 || !strings.Contains(listings[0], room.code) {
 		t.Fatalf("published room missing from directory: %v", listings)
+	}
+	guestPeer, guestConn := net.Pipe()
+	t.Cleanup(func() { _ = guestPeer.Close(); _ = guestConn.Close() })
+	_ = guestPeer.SetDeadline(time.Now().Add(3 * time.Second))
+	guest.client = guestConn
+	for _, code := range []string{room.code, strings.ToLower(room.code)} {
+		go func() { redirected <- guest.joinHostedRoom(ctx, code) }()
+		jump, err := protocol.ReadPacket(guestPeer)
+		joined := <-redirected
+		if err != nil || jump.Type != protocol.TypeReconnectTo || !joined {
+			t.Fatalf("guest could not join with room code %q: %v", code, err)
+		}
+		guest.entryCommitted.Store(false)
 	}
 	hosted.closeRoom(room)
 	if listings := hosted.publicListings(ctx); len(listings) != 0 || !room.closed() || guest.joinHostedRoom(ctx, room.code) {
