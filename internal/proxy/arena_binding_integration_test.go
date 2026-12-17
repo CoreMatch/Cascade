@@ -229,6 +229,39 @@ func TestEnhancedFirstUseRegistrationRequiresDurableConsent(t *testing.T) {
 	if owner, ok := cache.IsAuthenticated(gameID); !ok || owner != staleOwner {
 		t.Fatal("Enhanced registration changed the stock quick-login entry")
 	}
+
+	// The same native registration on a stock socket must stay on the stock
+	// path, even after an Enhanced binding and grant for that player exist.
+	stockResult := make(chan observation, 1)
+	go func() { stockResult <- backendRead() }()
+	stockClient := arenaProbeDial(t, ingress)
+	defer stockClient.Close()
+	if err := protocol.WritePacket(stockClient, pre.Packet(protocol.TypePreregisterReceive)); err != nil {
+		t.Fatal(err)
+	}
+	if reply, err := protocol.ReadPacket(stockClient); err != nil || reply.Type != protocol.TypePreregister {
+		t.Fatalf("expected stock preregistration reply: type=%d err=%v", reply.Type, err)
+	}
+	if err := protocol.WritePacket(stockClient, regPacket); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case stock := <-stockResult:
+		if stock.err != nil || stock.sessionID == admitted.sessionID ||
+			stock.packet.Type != regPacket.Type || !bytes.Equal(stock.packet.Body, regPacket.Body) {
+			t.Fatalf("stock registration did not reach a separate backend session: %+v", stock)
+		}
+	case <-time.After(4 * time.Second):
+		t.Fatal("stock backend fixture did not complete")
+	}
+	_ = stockClient.Close()
+	waitUntil(t, time.Second, func() bool { return server.connections.Load() == 0 })
+	if admission.attempt.ID != second || admission.consumeCalls != 2 || admission.submitCalls != 1 {
+		t.Fatal("stock registration used Enhanced authorization")
+	}
+	if observedCache.reads.Load() == 0 {
+		t.Fatal("stock registration did not follow the legacy quick-login path")
+	}
 }
 
 type arenaObservedAuthCache struct {
