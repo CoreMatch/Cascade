@@ -127,29 +127,26 @@ func (s *GORMStore) ApplyRWArenaBindingDecision(attemptID, coreUUID, decision st
 }
 
 func claimRWArenaBinding(tx *gorm.DB, gameUUID, gameName, coreUUID string, now time.Time) error {
+	// Let the unique insert arbitrate first claims. Locking a missing row
+	// first can give two MySQL transactions conflicting insert gap locks.
+	// Use a map so GORM does not replace false with the legacy model default.
+	result := tx.Model(&PlayerBinding{}).Clauses(clause.OnConflict{DoNothing: true}).
+		Create(map[string]any{
+			"game_uuid":    gameUUID,
+			"ha_user_uuid": coreUUID,
+			"player_name":  gameName,
+			"cbh":          1,
+			"quick_auth":   false,
+			"last_login":   now,
+			"claimed_at":   now,
+			"created_at":   now,
+		})
+	if result.Error != nil {
+		return result.Error
+	}
 	var binding PlayerBinding
-	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-		Where("game_uuid = ?", gameUUID).Take(&binding).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		claimedAt := now
-		candidate := PlayerBinding{
-			GameUUID: gameUUID, HAUserUUID: coreUUID, PlayerName: gameName,
-			CBH: 1, QuickAuth: false, LastLogin: now, ClaimedAt: &claimedAt,
-		}
-		result := tx.Select(
-			"GameUUID", "HAUserUUID", "PlayerName", "CBH", "QuickAuth", "LastLogin", "ClaimedAt", "CreatedAt",
-		).Clauses(clause.OnConflict{DoNothing: true}).Create(&candidate)
-		if result.Error != nil {
-			return result.Error
-		}
-		if result.RowsAffected == 1 {
-			return nil
-		}
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			Where("game_uuid = ?", gameUUID).Take(&binding).Error; err != nil {
-			return err
-		}
-	} else if err != nil {
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+		Where("game_uuid = ?", gameUUID).Take(&binding).Error; err != nil {
 		return err
 	}
 	if binding.CBH == 1 && binding.HAUserUUID == coreUUID {
@@ -159,7 +156,7 @@ func claimRWArenaBinding(tx *gorm.DB, gameUUID, gameName, coreUUID string, now t
 		return ErrRWArenaBindingConflict
 	}
 	claimedAt := now
-	result := tx.Model(&PlayerBinding{}).
+	result = tx.Model(&PlayerBinding{}).
 		Where("game_uuid = ? AND cbh = 0 AND ha_user_uuid = ''", gameUUID).
 		Updates(map[string]any{
 			"ha_user_uuid": coreUUID,

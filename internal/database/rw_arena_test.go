@@ -201,6 +201,16 @@ func TestRWArenaMySQLDurability(t *testing.T) {
 	if err := RunMigrationsForDB("mysql", dsn, logger); err != nil {
 		t.Fatalf("run versioned migrations: %v", err)
 	}
+	t.Run("existing guest", func(t *testing.T) {
+		testRWArenaMySQLDurability(t, dsn, logger, true)
+	})
+	t.Run("new identity", func(t *testing.T) {
+		testRWArenaMySQLDurability(t, dsn, logger, false)
+	})
+}
+
+func testRWArenaMySQLDurability(t *testing.T, dsn string, logger *log.Logger, existingGuest bool) {
+	t.Helper()
 	cfg := DBConfig{Type: "mysql", DSN: dsn}
 	open := func() *GORMStore {
 		t.Helper()
@@ -221,8 +231,10 @@ func TestRWArenaMySQLDurability(t *testing.T) {
 	func() {
 		store := open()
 		defer store.Close()
-		if err := store.CreateProxyBinding(game, "Guest"); err != nil {
-			t.Fatal(err)
+		if existingGuest {
+			if err := store.CreateProxyBinding(game, "Guest"); err != nil {
+				t.Fatal(err)
+			}
 		}
 		for attempt, core := range map[string]string{first: testCoreA, second: testCoreB} {
 			if err := store.SubmitRWArenaBinding(attempt, core, launch, "mysql-test", game, "Player"); err != nil {
