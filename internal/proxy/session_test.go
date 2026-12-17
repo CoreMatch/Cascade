@@ -99,6 +99,42 @@ func TestAuthHandlerLeavesBackendCommandsUnmodified(t *testing.T) {
 	}
 }
 
+func TestEnhancedSessionDoesNotUseStockAccountCommands(t *testing.T) {
+	for _, command := range []string{"/login", "/CaScAdE:ClAiM"} {
+		t.Run(command, func(t *testing.T) {
+			peer, proxy := net.Pipe()
+			t.Cleanup(func() { peer.Close(); proxy.Close() })
+			if err := peer.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			sess := &session{
+				server: &Server{cfg: config.Config{RequireChatSignIn: true}},
+				client: proxy, writeMu: new(sync.Mutex), authenticated: true,
+				arenaAdmission: &arenaAdmission{},
+			}
+			sess.arenaVerified.Store(true)
+			message := protocol.NewWriter()
+			if err := message.String(command + " fixture-one fixture-two"); err != nil {
+				t.Fatal(err)
+			}
+			handled := make(chan bool, 1)
+			go func() { handled <- sess.handleAuthChat(context.Background(), message.Bytes()) }()
+			reply, err := protocol.ReadPacket(peer)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if reply.Type != protocol.TypeChatBroadcast ||
+				!bytes.Contains(reply.Body, []byte("You are already authenticated.")) ||
+				bytes.Contains(reply.Body, []byte("fixture-")) {
+				t.Fatal("Enhanced command did not return a private already-authenticated reply")
+			}
+			if !<-handled || !sess.authenticated || sess.interactiveAuthStage != authPromptIdle {
+				t.Fatal("Enhanced command was forwarded or changed authentication state")
+			}
+		})
+	}
+}
+
 func TestBindFailureLogCarriesDiagnostics(t *testing.T) {
 	var buf bytes.Buffer
 	sess := &session{

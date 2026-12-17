@@ -383,6 +383,10 @@ func (s *session) handleAuthChat(ctx context.Context, body []byte) bool {
 	command, validCommand := plugin.ParsePlayerCommand(message)
 	localBuiltin := command.Source == "" || command.Source == "cascade"
 	accountCommand := localBuiltin && (command.Name == "login" || command.Name == "claim")
+	if accountCommand && s.arenaAdmission != nil {
+		s.reply(i18n.T(s.locale, "msg.already_authenticated"))
+		return true
+	}
 	if gated {
 		if s.authenticated && !s.arenaVerified.Load() {
 			uuid, active := s.server.rdb.IsAuthenticated(s.playerID)
@@ -720,7 +724,7 @@ const (
 )
 
 func (s *session) beginInteractiveAuth() {
-	if s.authenticated || !s.server.cfg.RequireChatSignIn || s.server.auth == nil {
+	if s.arenaAdmission != nil || s.authenticated || !s.server.cfg.RequireChatSignIn || s.server.auth == nil {
 		return
 	}
 	s.interactiveAuthStage = authPromptChoose
