@@ -72,6 +72,7 @@ type CompetitionConfig struct {
 }
 
 type RWArenaConfig struct {
+	ArmorialRequireOnline bool   `yaml:"armorial_require_online,omitempty"`
 	ArmorialIssuer        string `yaml:"armorial_issuer,omitempty"`
 	ArmorialIdentityKey   string `yaml:"-" json:"-"`
 	Enabled               bool   `yaml:"enabled"`

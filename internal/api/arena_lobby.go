@@ -15,10 +15,11 @@ import (
 
 type ArenaLobbyProjection struct {
 	backend.ArenaLobbyObservation
-	Deployment    string `json:"deployment_id"`
-	Lobby         string `json:"lobby_id"`
-	Enhanced      bool   `json:"enhanced"`
-	TransferPorts []int  `json:"transfer_ports"`
+	ArmorialIssuer string `json:"-"`
+	Deployment     string `json:"deployment_id"`
+	Lobby          string `json:"lobby_id"`
+	Enhanced       bool   `json:"enhanced"`
+	TransferPorts  []int  `json:"transfer_ports"`
 }
 
 type arenaLobbyOptions struct {
@@ -62,6 +63,10 @@ func (o arenaLobbyOptions) read(c *gin.Context) {
 	if err != nil {
 		writeError(c, http.StatusServiceUnavailable, "rw_dependency_unavailable", "Lobby observation unavailable")
 		return
+	}
+	if data.ArmorialIssuer != "" {
+		c.Header("X-Armorial-RW-Issuer", data.ArmorialIssuer)
+		c.Header("X-Armorial-RW-Verification-Version", "2")
 	}
 	if data.TransferPorts == nil {
 		data.TransferPorts = []int{}

@@ -578,6 +578,9 @@ func (s *Server) sendKick(conn net.Conn, reason string) {
 }
 
 func (s *Server) validate() error {
+	if s.cfg.RWArena.ArmorialRequireOnline && (!s.cfg.RWArena.Enabled || s.cfg.RWArena.ArmorialIssuer == "") {
+		return errors.New("armorial_require_online requires Armorial RW verification")
+	}
 	if s.cfg.CommandCutover && !s.cfg.RequireChatSignIn {
 		return errors.New("command_cutover requires require_chat_sign_in")
 	}

@@ -126,10 +126,12 @@ func New(cfg config.Config, logger *log.Logger, sdkFS embed.FS) *App {
 				}
 				return api.ArenaLobbyProjection{
 					ArenaLobbyObservation: observation, Deployment: settings.Deployment, Lobby: settings.Lobby,
-					Enhanced: enhanced, TransferPorts: ports,
+					Enhanced: enhanced, TransferPorts: ports, ArmorialIssuer: settings.ArmorialIssuer,
 				}, err
 			}))
-			options = append(options, api.WithArenaBindingDecision(verifier, settings.Principal, db))
+			if settings.ArmorialIssuer == "" {
+				options = append(options, api.WithArenaBindingDecision(verifier, settings.Principal, db))
+			}
 		}
 	}
 	httpServer := &http.Server{

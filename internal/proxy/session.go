@@ -230,6 +230,8 @@ func (s *session) bindRegisteredPlayer(ctx context.Context, body []byte) error {
 	if s.isArmorial() {
 		s.authenticated = true
 		s.arenaVerified.Store(true)
+	} else if s.server.cfg.RWArena.ArmorialRequireOnline {
+		return errors.New("this server requires a verified Armorial RW profile")
 	} else if len(s.server.armorialKey) != 0 && armorialReservedID(playerID) {
 		return errors.New("game player ID is reserved for verified profiles")
 	} else if s.arenaAdmission != nil {
