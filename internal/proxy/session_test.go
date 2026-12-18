@@ -180,12 +180,11 @@ func TestEnhancedSessionLogsOnlyRedactedOutcomes(t *testing.T) {
 	sess.logBindFailure(failure)
 	sess.logBindFailure(errArenaConsentRequired)
 	sess.logSessionEnd(failure)
-	sess.logMatchRoute("query_failed", "player=%s error=%v", sess.playerID, failure)
 	line := buf.String()
 	if strings.Contains(line, "private-") {
 		t.Fatalf("enhanced log included private data: %s", line)
 	}
-	for _, want := range []string{"backend-session", "backend-a", "outcome=refused", "outcome=consent_required", "registered=false", "outcome=query_failed"} {
+	for _, want := range []string{"backend-session", "backend-a", "outcome=refused", "outcome=consent_required", "registered=false"} {
 		if !strings.Contains(line, want) {
 			t.Errorf("enhanced log missing %q: %s", want, line)
 		}

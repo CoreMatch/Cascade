@@ -20,6 +20,7 @@ import (
 	"cascade/internal/backend"
 	"cascade/internal/config"
 	"cascade/internal/database"
+	"cascade/internal/plugin"
 	"cascade/internal/protocol"
 	"cascade/internal/transfer"
 )
@@ -147,7 +148,39 @@ func TestTransferReconnectAndReceipt(t *testing.T) {
 	if _, err := s.RequestTransfer(ctx, grant, req); err != transfer.ErrDenied {
 		t.Fatalf("transfer without namespace grant returned %v", err)
 	}
+	veto := newVetoFakePlugin(`{"allowed":false,"reason":"fixture blocked this assignment"}`)
+	pluginHTTP := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/manifest":
+			veto.signWrite(w, http.StatusOK, []byte(`{"schema":"cascade-plugin/manifest","protocol":"cascade-plugin/v1","id":"service","version":"1","events":{"player.lobby_ready":{"versions":[1]},"player.route":{"versions":[1],"veto":true},"player.routed":{"versions":[1]}}}`))
+		default:
+			veto.ServeHTTP(w, r)
+		}
+	}))
+	t.Cleanup(pluginHTTP.Close)
+	hubCfg := plugin.NewConfig()
+	hubCfg.Entries = []plugin.Entry{{
+		Name: "service", BaseURL: pluginHTTP.URL, Secrets: []string{vetoTestSecretHex},
+		TransferPrincipal: "service", LobbyReady: true, VetoEvents: []string{plugin.EventPlayerRoute},
+	}}
+	hub, err := plugin.New(hubCfg, plugin.ProxyInfo{}, log.New(io.Discard, "", 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(hub.Close)
+	s.plugins = hub
+	waitUntil(t, 2*time.Second, func() bool { return hub.HasLobbyReadyRecipient("service") })
+	source.lobbyReady.Store(&lobbyArrival{ref: "arrival", authVersion: source.guidanceIdentity.Load().version, expires: time.Now().Add(time.Minute)})
+	grant.LobbyArrivals = true
 	grant.Namespaces = []string{"tournament"}
+	req.LobbyArrivalRef = "arrival"
+	if _, err := s.RequestTransfer(ctx, grant, req); err != transfer.ErrDenied || source.entryCommitted.Load() {
+		t.Fatalf("veto did not leave the player in the lobby: %v", err)
+	}
+	veto.mu.Lock()
+	veto.routeVerdict = `{"allowed":true}`
+	veto.mu.Unlock()
+
 	result := make(chan error, 1)
 	go func() {
 		_, err := s.RequestTransfer(ctx, grant, req)
@@ -160,6 +193,7 @@ func TestTransferReconnectAndReceipt(t *testing.T) {
 	if err := <-result; err != nil {
 		t.Fatal(err)
 	}
+	waitUntil(t, 2*time.Second, func() bool { return veto.count(plugin.EventPlayerRouted) == 1 })
 	selector := regexp.MustCompile(`~goto~_[A-Z2-7]{26}`).FindString(string(redirect.Body))
 	if strings.Contains(string(redirect.Body), "round-3") || strings.Contains(string(redirect.Body), "red") {
 		t.Fatal("transfer parameters leaked into reconnect packet")

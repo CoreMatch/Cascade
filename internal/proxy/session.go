@@ -65,10 +65,6 @@ type session struct {
 	entryCommitted        atomic.Bool
 	ended                 atomic.Bool
 	movement              *transferRecord
-	// routeOnce guarantees the MCA assignment query runs at most once per
-	// session even though it can be triggered from two places (identity
-	// binding with restored auth, and a successful /login or /claim).
-	routeOnce atomic.Bool
 }
 
 func (s *session) run(ctx context.Context) {
@@ -181,7 +177,6 @@ func (s *session) clientToBackend(ctx context.Context) error {
 				s.beginLobbySelection(ctx)
 			}
 			s.maybeEmitLobbyReady()
-			s.maybeRouteToMatch(ctx)
 			if s.isArmorial() {
 				continue
 			}
@@ -801,7 +796,6 @@ func (s *session) loginCredentials(ctx context.Context, identifier, password str
 	s.reply(i18n.T(s.locale, "msg.auth_success"))
 	s.beginLobbySelection(ctx)
 	s.maybeEmitLobbyReady()
-	s.maybeRouteToMatch(ctx)
 }
 
 func (s *session) commandClaim(ctx context.Context, args string) {
@@ -889,7 +883,6 @@ func (s *session) claimCredentials(ctx context.Context, email, password string) 
 	s.reply(i18n.T(s.locale, "msg.claim_success"))
 	s.beginLobbySelection(ctx)
 	s.maybeEmitLobbyReady()
-	s.maybeRouteToMatch(ctx)
 }
 
 type authPromptStage uint8

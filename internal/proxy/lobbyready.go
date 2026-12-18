@@ -18,7 +18,7 @@ func (s *session) maybeEmitLobbyReady() {
 	if s.ended.Load() || s.entryCommitted.Load() || s.lobbyReady.Load() != nil ||
 		!s.initialLobby || !s.readAdmission || s.movement != nil || s.hostedEntry != nil ||
 		s.publicationIngress != nil || s.backendClient == nil || s.backendClient.ID != s.server.cfg.DefaultBackendID ||
-		s.server.mcaRouter != nil || !hub.HasLobbyReadyRecipient("") {
+		!hub.HasLobbyReadyRecipient("") {
 		return
 	}
 	room := s.admittedRoom.Load()

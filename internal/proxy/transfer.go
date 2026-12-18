@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"cascade/internal/backend"
+	"cascade/internal/plugin"
 	"cascade/internal/transfer"
 )
 
@@ -182,6 +183,16 @@ func (s *Server) dispatchTransfer(ctx context.Context, source *session, key tran
 	if source.currentTransferIdentity() == nil || source.ended.Load() || source.admittedRoom.Load() == nil {
 		return transfer.Receipt{}, transfer.ErrDenied
 	}
+	if req.LobbyArrivalRef != "" && s.plugins != nil {
+		identity := source.currentTransferIdentity()
+		if !source.validLobbyArrival(req.LobbyArrivalRef, identity) {
+			return transfer.Receipt{}, transfer.ErrDenied
+		}
+		decision := plugin.RouteDecision{Source: "lobby_arrival", BackendID: target.Backend.ID}
+		if !s.plugins.AdmitPlayerRoute(source.transferPlayerInfo(identity), source.backendClient.ID, decision).Allowed {
+			return transfer.Receipt{}, transfer.ErrDenied
+		}
+	}
 	probe, cancel := context.WithTimeout(ctx, time.Second)
 	eligible := target.Backend.SupportsAdmissionStatus() &&
 		(req.Extensions == nil || target.Backend.SupportsTournamentTransfer()) &&
@@ -235,11 +246,14 @@ func (s *Server) dispatchTransfer(ctx context.Context, source *session, key tran
 		book.mu.Unlock()
 	})
 
-	address := net.JoinHostPort(strings.TrimSpace(s.cfg.PublicGameHost), strconv.Itoa(target.Port)) + "/" + record.selector
-	if err := source.writeHostedReconnect(address); err != nil {
+	address := net.JoinHostPort(strings.TrimSpace(s.cfg.PublicGameHost), strconv.Itoa(target.Port))
+	if err := source.writeHostedReconnect(address + "/" + record.selector); err != nil {
 		book.finish(record, "failed", "redirect_write_failed")
 	} else {
 		book.advance(record, "accepted", "redirected")
+		if s.plugins != nil {
+			s.plugins.EmitPlayerRouted(source.transferPlayerInfo(identity), target.Backend.ID, address)
+		}
 	}
 	result, _ := book.receipt(key)
 	return result, nil
@@ -353,4 +367,8 @@ func (s *session) returnFromHostedRoom(ctx context.Context) {
 	if !s.entryCommitted.Load() {
 		s.kick("Room closed. Reconnect to the lobby at " + s.server.hosted.lobbyAddress)
 	}
+}
+
+func (s *session) transferPlayerInfo(identity *guidanceIdentity) plugin.PlayerInfo {
+	return plugin.PlayerInfo{PlayerID: s.playerID, Name: s.playerName, Authenticated: true, HAUserUUID: identity.uuid}
 }

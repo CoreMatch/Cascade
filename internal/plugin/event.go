@@ -73,7 +73,7 @@ type PlayerInfo struct {
 
 // RouteDecision player.route 载荷里的分配决策段
 type RouteDecision struct {
-	// Source 决策来源，当前恒为 "mca"
+	// Source identifies the transfer workflow.
 	Source string `json:"source"`
 	// BackendID 决策要送往的后端 ID
 	BackendID string `json:"backendId"`

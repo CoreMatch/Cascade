@@ -47,9 +47,6 @@ type Server struct {
 	auth      *auth.Client
 	directory *backend.Directory
 	signer    *tokenSigner
-	// mcaRouter steers authenticated lobby players to their MCA formed-match
-	// backend; nil when the mca config block is disabled (zero regression).
-	mcaRouter matchRouter
 	// plugins is the out-of-process plugin hub (Plugins.json); nil when no
 	// manifest could be loaded is a startup error, an empty manifest yields a
 	// hub that does nothing (zero regression).
@@ -80,10 +77,6 @@ func NewServer(cfg config.Config, logger *log.Logger, db database.Store, rdb *re
 	var cache authCache
 	if rdb != nil {
 		cache = rdb
-	}
-	router, err := newMCARouter(cfg, directory, logger)
-	if err != nil {
-		return nil, fmt.Errorf("mca routing: %w", err)
 	}
 	arenaTLS, err := newArenaTLS(cfg.RWArena)
 	if err != nil {
@@ -119,7 +112,7 @@ func NewServer(cfg config.Config, logger *log.Logger, db database.Store, rdb *re
 	}
 	server := &Server{
 		cfg: cfg, logger: logger, db: db, rdb: cache, auth: authClient,
-		directory: directory, signer: signer, mcaRouter: router, plugins: plugins,
+		directory: directory, signer: signer, plugins: plugins,
 		arenaTLS: arenaTLS, arenaAPI: arenaAPI, armorialAPI: armorialAPI, armorialKey: armorialKey,
 		arenaRollout: arenaRollout{
 			negotiating: arenaTLS != nil, publishing: arenaTLS != nil && cfg.RWArena.PublishLobby,

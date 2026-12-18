@@ -17,30 +17,6 @@ const (
 	defaultLobbyRoomChooser = true
 )
 
-// MCATargetConfig maps one MCA join_target ("host:port" of a sub-server) to
-// the proxy backend ID that serves it. The mapping lives in configuration
-// (not code) so adding/removing sub-servers never requires a rebuild.
-type MCATargetConfig struct {
-	Target  string `yaml:"target" json:"target"`
-	Backend string `yaml:"backend" json:"backend"`
-}
-
-// MCAConfig controls MatchCore Arena assignment routing (plugin body:
-// CoreMatch/MCA-Cascade). After a player's identity is bound and they sit on
-// the default (lobby) backend, the proxy queries MCA once for a formed-match
-// assignment and steers the player to the assigned sub-server via the same
-// PACKET_RECONNECT_TO + jump_port mechanism as /goto.
-//
-// Enabled=false (the zero value) disables the feature completely: no query,
-// no routing, behavior identical to before the feature existed.
-type MCAConfig struct {
-	Enabled          bool              `yaml:"enabled" json:"enabled"`
-	BaseURL          string            `yaml:"base_url" json:"baseUrl"`
-	Token            string            `yaml:"token" json:"-"` // OPS service token; never serialized or logged
-	QueryTimeoutMSec int               `yaml:"query_timeout_ms" json:"queryTimeoutMs"`
-	Targets          []MCATargetConfig `yaml:"targets" json:"targets"`
-}
-
 // PublicationConfig connects Cascade to the deployment's authorized room publisher.
 type PublicationConfig struct {
 	BaseURL string            `yaml:"base_url" json:"baseUrl"`
@@ -171,7 +147,6 @@ type Config struct {
 	HealthIntervalSec        int
 	RoomSnapshotIntervalSec  int
 	PendingSessionTimeoutSec int
-	MCA                      MCAConfig
 	Competition              CompetitionConfig
 	TransferTokens           []TransferTokenConfig
 	RWArena                  RWArenaConfig
@@ -182,6 +157,10 @@ type Config struct {
 // Keys removed over time (legacy game-server fields such as server_id,
 // relay_handshake_id, room_code_prefix, default_*, maps_dir, mods_dir,
 // heartbeat_interval_sec) are ignored on load; see knowledge entry 0001.
+type legacyMCAConfig struct {
+	Enabled bool `yaml:"enabled"`
+}
+
 type fileConfig struct {
 	Version                  int               `yaml:"version"`
 	GameListenAddr           string            `yaml:"game_listen_addr"`
@@ -220,7 +199,7 @@ type fileConfig struct {
 	HealthIntervalSec        int               `yaml:"health_interval_sec"`
 	RoomSnapshotIntervalSec  int               `yaml:"room_snapshot_interval_sec"`
 	PendingSessionTimeoutSec int               `yaml:"pending_session_timeout_sec"`
-	MCA                      MCAConfig         `yaml:"mca"`
+	LegacyMatchmaking        legacyMCAConfig   `yaml:"mca"`
 	Competition              CompetitionConfig `yaml:"competition"`
 	RWArena                  RWArenaConfig     `yaml:"rw_arena"`
 
@@ -234,6 +213,13 @@ func Load() (Config, error) {
 	fc, err := loadOrCreateFile()
 	if err != nil {
 		return Config{}, err
+	}
+	legacy := fc.LegacyMatchmaking.Enabled
+	if override, ok := lookupEnv("RWGIN_MCA_ENABLED"); ok {
+		legacy = override == "true" || override == "1"
+	}
+	if legacy {
+		return Config{}, fmt.Errorf("move enabled matchmaking routing to the Cascade plugin and remove mca.enabled or RWGIN_MCA_ENABLED")
 	}
 	cfg := fileConfigToConfig(fc)
 	applyEnvOverrides(&cfg)
@@ -372,7 +358,6 @@ func fileConfigToConfig(fc fileConfig) Config {
 		HealthIntervalSec:        fc.HealthIntervalSec,
 		RoomSnapshotIntervalSec:  fc.RoomSnapshotIntervalSec,
 		PendingSessionTimeoutSec: fc.PendingSessionTimeoutSec,
-		MCA:                      fc.MCA,
 		Competition:              fc.Competition,
 		TransferTokens:           fc.TransferTokens,
 		RWArena:                  fc.RWArena,
@@ -501,18 +486,7 @@ func applyEnvOverrides(cfg *Config) {
 	if v, ok := lookupEnv("RWGIN_PROXY_ISSUER"); ok {
 		cfg.ProxyIssuer = v
 	}
-	if v, ok := lookupEnv("RWGIN_MCA_ENABLED"); ok {
-		cfg.MCA.Enabled = v == "true" || v == "1"
-	}
-	if v, ok := lookupEnv("RWGIN_MCA_BASE_URL"); ok {
-		cfg.MCA.BaseURL = v
-	}
-	if v, ok := lookupEnv("RWGIN_MCA_TOKEN"); ok {
-		cfg.MCA.Token = v
-	}
-	if v, ok := lookupEnvInt("RWGIN_MCA_QUERY_TIMEOUT_MS"); ok {
-		cfg.MCA.QueryTimeoutMSec = v
-	}
+
 }
 
 func lookupEnv(key string) (string, bool) {
