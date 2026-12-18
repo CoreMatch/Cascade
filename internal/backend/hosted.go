@@ -101,7 +101,7 @@ func (c *Client) HostedCapacity(ctx context.Context) (int, error) {
 
 func (c *Client) ReserveHostedRoom(ctx context.Context, creatorID, requestID string) (HostedReservation, error) {
 	var reservation HostedReservation
-	err := c.do(ctx, http.MethodPost, "/hosted-rooms", map[string]string{"creatorId": creatorID, "requestId": requestID}, &reservation, false)
+	err := c.do(ctx, http.MethodPost, "/hosted-rooms", map[string]string{"creatorId": creatorID, "requestId": requestID}, &reservation, true)
 	return reservation, err
 }
 

@@ -94,9 +94,67 @@ func (h *hostedLobby) useTicket(key string) *hostedTicket {
 	return nil
 }
 
+// selectHostedManager only considers managers whose child loopback addresses
+// are reachable from Cascade. A remote manager needs a registered child route.
+func (s *Server) selectHostedManager(ctx context.Context) (*backend.Client, bool) {
+	probe, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	managers := s.directory.HealthyBackends()
+	type result struct {
+		index    int
+		capacity int
+		err      error
+	}
+	results := make(chan result, len(managers))
+	pending := 0
+	for i, manager := range managers {
+		control, err := url.Parse(manager.ControlURL)
+		if err != nil || !loopbackEndpoint(control.Host) || !loopbackEndpoint(manager.GameAddress) {
+			continue
+		}
+		pending++
+		go func() {
+			capacity, err := manager.HostedCapacity(probe)
+			results <- result{i, capacity, err}
+		}()
+	}
+	supported := false
+	best := len(managers)
+	record := func(reply result) {
+		if reply.err != nil {
+			return
+		}
+		supported = true
+		if reply.capacity > 0 && reply.index < best {
+			best = reply.index
+		}
+	}
+	for pending > 0 && best != 0 {
+		select {
+		case reply := <-results:
+			record(reply)
+			pending--
+		case <-probe.Done():
+			for pending > 0 {
+				select {
+				case reply := <-results:
+					record(reply)
+					pending--
+				default:
+					pending = 0
+				}
+			}
+		}
+	}
+	if ctx.Err() == nil && best < len(managers) {
+		return managers[best], true
+	}
+	return nil, supported
+}
+
 func (s *session) createHostedRoom(ctx context.Context) bool {
-	manager, err := s.server.DefaultBackend()
-	if err != nil || !s.claimEntry() {
+	manager, _ := s.server.selectHostedManager(ctx)
+	if manager == nil || !s.claimEntry() {
 		return false
 	}
 	s.reply(i18n.T(s.locale, "hosted.starting"))

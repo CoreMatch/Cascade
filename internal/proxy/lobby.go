@@ -134,15 +134,11 @@ func (s *session) showLobbyRooms(ctx context.Context, unavailable bool) {
 		message = append(message, i18n.T(s.locale, "lobby.room_unavailable"))
 	}
 	if hosted {
-		if manager, err := s.server.DefaultBackend(); err == nil {
-			probeCtx, cancel := context.WithTimeout(ctx, time.Second)
-			capacity, err := manager.HostedCapacity(probeCtx)
-			cancel()
-			if err == nil && capacity > 0 {
-				message = append(message, i18n.T(s.locale, "hosted.new"))
-			} else if err == nil {
-				message = append(message, i18n.T(s.locale, "hosted.full"))
-			}
+		manager, supported := s.server.selectHostedManager(ctx)
+		if manager != nil {
+			message = append(message, i18n.T(s.locale, "hosted.new"))
+		} else if supported {
+			message = append(message, i18n.T(s.locale, "hosted.full"))
 		}
 	}
 	if len(listings) == 0 {

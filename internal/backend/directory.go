@@ -221,6 +221,26 @@ func (d *Directory) Default() (*Client, error) {
 	return state.Client, nil
 }
 
+// HealthyBackends returns a stable snapshot with the default backend first.
+func (d *Directory) HealthyBackends() []*Client {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	clients := make([]*Client, 0, len(d.backends))
+	for _, state := range d.backends {
+		if state.Healthy {
+			clients = append(clients, state.Client)
+		}
+	}
+	sort.Slice(clients, func(i, j int) bool {
+		a, b := clients[i].ID, clients[j].ID
+		if a == d.defaultID || b == d.defaultID {
+			return a == d.defaultID && b != d.defaultID
+		}
+		return a < b
+	})
+	return clients
+}
+
 func (d *Directory) RouteRoom(code string) (*Client, error) {
 	code = strings.ToUpper(strings.TrimSpace(code))
 	d.mu.RLock()
