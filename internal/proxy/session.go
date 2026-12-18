@@ -327,6 +327,15 @@ func (s *session) bindRegisteredPlayer(ctx context.Context, body []byte) error {
 			return fmt.Errorf("forward initial backend session state: %w", err)
 		}
 	}
+	if move := s.movement; move != nil && move.request.Extensions != nil {
+		if s.forwarded == nil || !s.backendClient.SupportsTournamentTransfer() {
+			return errors.New("transfer context receiver is unavailable")
+		}
+		if err := s.backendClient.DeliverTournamentTransfer(bindCtx, s.sessionID, s.playerID,
+			s.expectedRoom, s.expectedRoomCreatedAt, move.expires, *move.request.Extensions.Tournament); err != nil {
+			return errors.New("transfer context was not acknowledged")
+		}
+	}
 	return nil
 }
 

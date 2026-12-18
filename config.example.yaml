@@ -202,3 +202,4 @@ mca:
 #     sources: ["lobby"]
 #     targets: ["match"]
 #     players: ["native-game-player-id"]
+#     namespaces: ["tournament"]

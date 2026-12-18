@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -64,12 +65,13 @@ const PlayerCatalogDigest = "456baf3198dc32b417c770903793867c55c1e63889e71c04b43
 var errCommandCatalogMismatch = errors.New("incompatible player command catalog")
 
 type Health struct {
-	AdmissionStatus      string `json:"admissionStatus"`
-	LobbyWorkflow        string `json:"lobbyWorkflow"`
-	ForwardedSession     string `json:"forwardedSession"`
-	BackendID            string `json:"backendId"`
-	Status               string `json:"status"`
-	PlayerCommandCatalog string `json:"playerCommandCatalog"`
+	TransferNamespaces   []string `json:"transferNamespaces"`
+	AdmissionStatus      string   `json:"admissionStatus"`
+	LobbyWorkflow        string   `json:"lobbyWorkflow"`
+	ForwardedSession     string   `json:"forwardedSession"`
+	BackendID            string   `json:"backendId"`
+	Status               string   `json:"status"`
+	PlayerCommandCatalog string   `json:"playerCommandCatalog"`
 }
 
 type Status struct {
@@ -105,13 +107,14 @@ type Client struct {
 	GameAddress string
 	// Transport is the resolved transport toward this backend (contract v1.2,
 	// "Proxy transport selection"): mtls or plain.
-	Transport        TransportMode
-	http             *http.Client
-	tlsConfig        *tls.Config
-	commandCatalog   string
-	forwardedSession atomic.Bool
-	lobbyWorkflow    atomic.Bool
-	admissionStatus  atomic.Bool
+	Transport          TransportMode
+	http               *http.Client
+	tlsConfig          *tls.Config
+	commandCatalog     string
+	forwardedSession   atomic.Bool
+	lobbyWorkflow      atomic.Bool
+	admissionStatus    atomic.Bool
+	tournamentTransfer atomic.Bool
 }
 
 func NewClient(cfg config.BackendConfig, certPath, keyPath, caPath string) (*Client, error) {
@@ -222,6 +225,7 @@ func (c *Client) Health(ctx context.Context) error {
 	if result.PlayerCommandCatalog != c.commandCatalog {
 		return errCommandCatalogMismatch
 	}
+	c.tournamentTransfer.Store(result.ForwardedSession == "v1" && slices.Contains(result.TransferNamespaces, "tournament"))
 	c.admissionStatus.Store(result.AdmissionStatus == "v1" && result.ForwardedSession == "v1")
 	c.lobbyWorkflow.Store(result.ForwardedSession == "v1" && result.LobbyWorkflow == "v1")
 	c.forwardedSession.Store(result.ForwardedSession == "v1")

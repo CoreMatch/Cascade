@@ -39,15 +39,32 @@ func TestTransferReconnectAndReceipt(t *testing.T) {
 	jump, game := openListener(), openListener()
 	created := time.Now().UTC()
 	var admitted atomic.Bool
+	var contextReceived atomic.Bool
 	control := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/v1/health":
-			_ = json.NewEncoder(w).Encode(backend.Health{BackendID: "dest", Status: "ready", ForwardedSession: "v1", AdmissionStatus: "v1"})
+			_ = json.NewEncoder(w).Encode(backend.Health{BackendID: "dest", Status: "ready", ForwardedSession: "v1", AdmissionStatus: "v1", TransferNamespaces: []string{"tournament"}})
 		case r.URL.Path == "/v1/rooms":
 			_ = json.NewEncoder(w).Encode(backend.Snapshot{BackendID: "dest", GeneratedAt: time.Now(),
 				ExactJumpRoomBinding: true, Rooms: []backend.Room{{Code: "R17", CreatedAt: created, MaxPlayers: 10}}})
 		case strings.HasSuffix(r.URL.Path, "join-eligibility"):
 			_, _ = io.WriteString(w, `{"eligible":true}`)
+		case strings.HasSuffix(r.URL.Path, "/transfer-context"):
+			var body struct {
+				PlayerID      string    `json:"playerId"`
+				RoomCode      string    `json:"roomCode"`
+				RoomCreatedAt time.Time `json:"roomCreatedAt"`
+				Fixture       string    `json:"fixture"`
+				Team          string    `json:"team"`
+			}
+			if json.NewDecoder(r.Body).Decode(&body) != nil || body.PlayerID != "player" || body.RoomCode != "R17" ||
+				!body.RoomCreatedAt.Equal(created) || body.Fixture != "round-3" || body.Team != "red" {
+				t.Errorf("invalid delivered transfer context: %+v", body)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			contextReceived.Store(true)
+			w.WriteHeader(http.StatusNoContent)
 		case strings.HasSuffix(r.URL.Path, "/admission"):
 			if !admitted.Load() {
 				w.WriteHeader(http.StatusAccepted)
@@ -107,6 +124,9 @@ func TestTransferReconnectAndReceipt(t *testing.T) {
 			t.Error(err)
 			return
 		}
+		if !contextReceived.Load() {
+			t.Error("native registration arrived before transfer context acknowledgement")
+		}
 		received <- info
 		<-ctx.Done()
 	}()
@@ -121,7 +141,13 @@ func TestTransferReconnectAndReceipt(t *testing.T) {
 	source.updateGuidanceIdentity()
 	s.transfers.track(source)
 	grant := transfer.Grant{Principal: "service", Sources: []string{"lobby"}, Targets: []string{"dest"}, Players: []string{"player"}}
-	req := transfer.Request{RequestID: "req", SourceSessionID: "source", TargetBackendID: "dest"}
+	req := transfer.Request{RequestID: "req", SourceSessionID: "source", TargetBackendID: "dest",
+		Extensions: &transfer.Extensions{Tournament: &transfer.Tournament{Fixture: "round-3", Team: "red"}},
+	}
+	if _, err := s.RequestTransfer(ctx, grant, req); err != transfer.ErrDenied {
+		t.Fatalf("transfer without namespace grant returned %v", err)
+	}
+	grant.Namespaces = []string{"tournament"}
 	result := make(chan error, 1)
 	go func() {
 		_, err := s.RequestTransfer(ctx, grant, req)
@@ -135,6 +161,9 @@ func TestTransferReconnectAndReceipt(t *testing.T) {
 		t.Fatal(err)
 	}
 	selector := regexp.MustCompile(`~goto~_[A-Z2-7]{26}`).FindString(string(redirect.Body))
+	if strings.Contains(string(redirect.Body), "round-3") || strings.Contains(string(redirect.Body), "red") {
+		t.Fatal("transfer parameters leaked into reconnect packet")
+	}
 	if selector == "" {
 		t.Fatal("redirect did not use an opaque exact transfer selector")
 	}
@@ -142,7 +171,7 @@ func TestTransferReconnectAndReceipt(t *testing.T) {
 		t.Fatalf("idempotent receipt %+v: %v", receipt, err)
 	}
 	changed := req
-	changed.TargetBackendID = "other"
+	changed.Extensions = &transfer.Extensions{Tournament: &transfer.Tournament{Fixture: "round-3", Team: "blue"}}
 	if _, err := s.RequestTransfer(ctx, grant, changed); err != transfer.ErrConflict {
 		t.Fatalf("changed request returned %v", err)
 	}

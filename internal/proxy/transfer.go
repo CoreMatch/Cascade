@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,6 +22,7 @@ type transferKey struct {
 }
 
 type transferRecord struct {
+	source          *session
 	request         transfer.Request
 	receipt         transfer.Receipt
 	target          backend.JumpRoom
@@ -103,6 +105,15 @@ func (s *Server) RequestTransfer(ctx context.Context, grant transfer.Grant, req 
 		!validTransferID(req.TargetBackendID) || (req.Room != nil && !validTransferID(req.Room.Code)) {
 		return transfer.Receipt{}, transfer.ErrInvalid
 	}
+	if req.Extensions != nil {
+		if !req.Extensions.Tournament.Valid() {
+			return transfer.Receipt{}, transfer.ErrInvalid
+		}
+		if !slices.Contains(grant.Namespaces, "tournament") {
+			return transfer.Receipt{}, transfer.ErrDenied
+		}
+	}
+
 	key := transferKey{grant.Principal, req.RequestID}
 	if receipt, found, same := s.transfers.retry(key, req); found {
 		if !same {
@@ -114,7 +125,7 @@ func (s *Server) RequestTransfer(ctx context.Context, grant transfer.Grant, req 
 	if source == nil {
 		return transfer.Receipt{}, transfer.ErrMissing
 	}
-	if !grant.AllowsSource(source.backendClient.ID, source.playerID) || !containsBackend(grant.Targets, req.TargetBackendID) {
+	if !grant.AllowsSource(source.backendClient.ID, source.playerID) || !slices.Contains(grant.Targets, req.TargetBackendID) {
 		return transfer.Receipt{}, transfer.ErrDenied
 	}
 	target, ok := s.lookupTransferTarget(source, req)
@@ -122,15 +133,6 @@ func (s *Server) RequestTransfer(ctx context.Context, grant transfer.Grant, req 
 		return transfer.Receipt{}, transfer.ErrUnavailable
 	}
 	return s.dispatchTransfer(ctx, source, key, req, target)
-}
-
-func containsBackend(list []string, id string) bool {
-	for _, allowed := range list {
-		if id == allowed {
-			return true
-		}
-	}
-	return false
 }
 
 func validTransferID(s string) bool {
@@ -156,9 +158,16 @@ func (t *transfers) retry(key transferKey, req transfer.Request) (transfer.Recei
 		return transfer.Receipt{}, false, false
 	}
 	old := prior.request
-	return prior.receipt, true, old.SourceSessionID == req.SourceSessionID && old.TargetBackendID == req.TargetBackendID &&
+	return prior.receipt, true, old.SourceSessionID == req.SourceSessionID && old.TargetBackendID == req.TargetBackendID && sameTransferExtensions(old.Extensions, req.Extensions) &&
 		((old.Room == nil && req.Room == nil) || (old.Room != nil && req.Room != nil && old.Room.Code == req.Room.Code &&
 			old.Room.CreatedAt.Equal(req.Room.CreatedAt)))
+}
+
+func sameTransferExtensions(a, b *transfer.Extensions) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return a.Tournament != nil && b.Tournament != nil && *a.Tournament == *b.Tournament
 }
 
 func (s *Server) dispatchTransfer(ctx context.Context, source *session, key transferKey, req transfer.Request, target backend.JumpRoom) (transfer.Receipt, error) {
@@ -167,6 +176,7 @@ func (s *Server) dispatchTransfer(ctx context.Context, source *session, key tran
 	}
 	probe, cancel := context.WithTimeout(ctx, time.Second)
 	eligible := target.Backend.SupportsAdmissionStatus() &&
+		(req.Extensions == nil || target.Backend.SupportsTournamentTransfer()) &&
 		target.Backend.RoomJoinEligible(probe, target.Room, source.playerID, source.playerName)
 	cancel()
 	if !eligible || !source.routeStillAvailable(target) || ctx.Err() != nil {
@@ -177,7 +187,7 @@ func (s *Server) dispatchTransfer(ctx context.Context, source *session, key tran
 		return transfer.Receipt{}, transfer.ErrDenied
 	}
 	record := &transferRecord{
-		request: req, target: target, playerID: source.playerID, accountID: identity.uuid,
+		request: req, target: target, source: source, playerID: source.playerID, accountID: identity.uuid,
 		selector: transferPrefix + rand.Text(), expires: time.Now().Add(35 * time.Second),
 		receipt: transfer.Receipt{
 			RequestID: req.RequestID, SourceSessionID: req.SourceSessionID, TargetBackendID: target.Backend.ID,
@@ -204,9 +214,7 @@ func (s *Server) dispatchTransfer(ctx context.Context, source *session, key tran
 	book.tickets[record.selector] = record
 	book.mu.Unlock()
 	time.AfterFunc(time.Until(record.expires), func() {
-		if book.finish(record, "expired", "admission_deadline") {
-			source.entryCommitted.Store(false)
-		}
+		book.finish(record, "expired", "admission_deadline")
 	})
 	time.AfterFunc(5*time.Minute, func() {
 		book.mu.Lock()
@@ -217,7 +225,6 @@ func (s *Server) dispatchTransfer(ctx context.Context, source *session, key tran
 	address := net.JoinHostPort(strings.TrimSpace(s.cfg.PublicGameHost), strconv.Itoa(target.Port)) + "/" + record.selector
 	if err := source.writeHostedReconnect(address); err != nil {
 		book.finish(record, "failed", "redirect_write_failed")
-		source.entryCommitted.Store(false)
 	} else {
 		book.advance(record, "accepted", "redirected")
 	}
@@ -270,6 +277,12 @@ func (t *transfers) finish(record *transferRecord, state, reason string) bool {
 	switch record.receipt.State {
 	case "accepted", "redirected", "bound":
 		record.receipt.State, record.receipt.Reason = state, reason
+		if record.source != nil {
+			if state != "admitted" {
+				record.source.entryCommitted.Store(false)
+			}
+			record.source = nil
+		}
 		delete(t.tickets, record.selector)
 		return true
 	}

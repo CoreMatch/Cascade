@@ -2,6 +2,7 @@ package transfer
 
 import (
 	"errors"
+	"regexp"
 	"slices"
 	"time"
 )
@@ -19,11 +20,27 @@ type Room struct {
 	CreatedAt time.Time `json:"createdAt,omitempty"`
 }
 
+type Tournament struct {
+	Fixture string `json:"fixture"`
+	Team    string `json:"team"`
+}
+
+type Extensions struct {
+	Tournament *Tournament `json:"tournament,omitempty"`
+}
+
+var tournamentLabel = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
+
+func (t *Tournament) Valid() bool {
+	return t != nil && tournamentLabel.MatchString(t.Fixture) && tournamentLabel.MatchString(t.Team)
+}
+
 type Request struct {
-	RequestID       string `json:"requestId"`
-	SourceSessionID string `json:"sourceSessionId"`
-	TargetBackendID string `json:"targetBackendId"`
-	Room            *Room  `json:"room,omitempty"`
+	RequestID       string      `json:"requestId"`
+	SourceSessionID string      `json:"sourceSessionId"`
+	TargetBackendID string      `json:"targetBackendId"`
+	Room            *Room       `json:"room,omitempty"`
+	Extensions      *Extensions `json:"extensions,omitempty"`
 }
 
 type Receipt struct {
@@ -41,10 +58,11 @@ type Session struct {
 }
 
 type Grant struct {
-	Principal string
-	Sources   []string
-	Targets   []string
-	Players   []string
+	Principal  string
+	Sources    []string
+	Targets    []string
+	Players    []string
+	Namespaces []string
 }
 
 func (g Grant) AllowsSource(backendID, playerID string) bool {

@@ -41,7 +41,7 @@ func registerTransferRoutes(engine *gin.Engine, service TransferService, tokens 
 			grants = append(grants, credential{
 				hash: sha256.Sum256([]byte(token.Token)), scopes: slices.Clone(token.Scopes),
 				grant: transfer.Grant{Principal: token.Principal, Sources: slices.Clone(token.Sources),
-					Targets: slices.Clone(token.Targets), Players: slices.Clone(token.Players)},
+					Targets: slices.Clone(token.Targets), Players: slices.Clone(token.Players), Namespaces: slices.Clone(token.Namespaces)},
 			})
 		}
 	}
