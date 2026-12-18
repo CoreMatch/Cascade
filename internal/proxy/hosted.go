@@ -30,14 +30,15 @@ type hostedLobby struct {
 }
 
 type hostedRoom struct {
-	code    string
-	id      string
-	manager *backend.Client
-	client  *backend.Client
-	route   backend.HostedRoom
-	done    chan struct{}
-	active  bool
-	public  bool
+	code              string
+	id                string
+	manager           *backend.Client
+	client            *backend.Client
+	route             backend.HostedRoom
+	done              chan struct{}
+	active            bool
+	public            bool // legacy manager visibility
+	managedVisibility bool
 }
 
 type hostedTicket struct {
@@ -73,6 +74,11 @@ func (h *hostedLobby) closeRoom(room *hostedRoom) {
 	}
 	close(room.done)
 	delete(h.rooms, room.code)
+	for key, ticket := range h.tickets {
+		if ticket.room == room {
+			delete(h.tickets, key)
+		}
+	}
 	h.mu.Unlock()
 	closeHostedReservation(room.manager, room.id)
 }
@@ -220,7 +226,7 @@ func (s *session) reserveHostedRoom(ctx context.Context, manager *backend.Client
 	_ = client.Health(probe)
 	cancel()
 	h := s.server.hosted
-	room := &hostedRoom{id: id, manager: manager, client: client, route: route, done: make(chan struct{})}
+	room := &hostedRoom{id: id, manager: manager, client: client, route: route, done: make(chan struct{}), managedVisibility: reservation.Listed != nil}
 	var directoryRooms []backend.Room
 	if s.server.directory != nil {
 		directoryRooms = s.server.directory.SnapshotRooms()
@@ -266,7 +272,7 @@ func (s *session) joinHostedRoom(ctx context.Context, code string) bool {
 		return false
 	}
 	probe, cancel := context.WithTimeout(ctx, time.Second)
-	_, eligible = room.joinable(probe)
+	_, eligible = room.currentListing(probe, false)
 	cancel()
 	if !eligible || !s.claimEntry() {
 		return false
@@ -327,15 +333,21 @@ func (s *session) confirmHostedAdmission(ctx context.Context, locale string) {
 	s.reply(i18n.T(locale, "hosted.invitation", room.code))
 }
 
-func (s *session) publishHostedRoom(args string) {
+func (s *session) publishHostedRoom(ctx context.Context, args string) {
 	entry := s.hostedEntry
 	h := s.server.hosted
 	h.mu.Lock()
 	allowed := strings.TrimSpace(args) == "" && entry.creator && entry.room.active && !entry.room.closed()
-	if allowed {
+	if allowed && !entry.room.managedVisibility {
 		entry.room.public = true
 	}
 	h.mu.Unlock()
+	if allowed && entry.room.managedVisibility {
+		request, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		allowed = s.authCacheCurrent() && entry.room.manager.SetHostedVisibility(request, entry.room.id,
+			entry.playerID, entry.room.route.CreatedAt, true) == nil && !entry.room.closed()
+	}
 	if allowed {
 		s.reply(i18n.T(s.locale, "hosted.listed", entry.room.code))
 	} else {
@@ -347,7 +359,7 @@ func (h *hostedLobby) publicListings(ctx context.Context) []backend.Room {
 	h.mu.Lock()
 	var rooms []*hostedRoom
 	for _, room := range h.rooms {
-		if room.active && room.public {
+		if room.active && (room.managedVisibility || room.public) {
 			rooms = append(rooms, room)
 		}
 	}
@@ -358,7 +370,7 @@ func (h *hostedLobby) publicListings(ctx context.Context) []backend.Room {
 	results := make([]backend.Room, len(rooms))
 	for i, room := range rooms {
 		wg.Go(func() {
-			if status, ok := room.joinable(probe); ok {
+			if status, ok := room.currentListing(probe, true); ok {
 				status.Code = room.code
 				results[i] = status
 			}
@@ -373,6 +385,26 @@ func (h *hostedLobby) publicListings(ctx context.Context) []backend.Room {
 	}
 	sort.Slice(listings, func(i, j int) bool { return listings[i].Code < listings[j].Code })
 	return listings
+}
+
+// checkReservation verifies the manager still points to this exact child.
+func (r *hostedRoom) checkReservation(ctx context.Context, state string, requireListed bool) bool {
+	if !r.managedVisibility {
+		return !r.closed()
+	}
+	reservation, err := r.manager.HostedReservation(ctx, r.id)
+	return err == nil && !r.closed() && reservation.ID == r.id && reservation.State == state &&
+		reservation.Room != nil && reservation.Room.BackendID == r.route.BackendID &&
+		reservation.Room.RoomCode == r.route.RoomCode && reservation.Room.CreatedAt.Equal(r.route.CreatedAt) &&
+		reservation.Room.GameAddress == r.route.GameAddress && reservation.Room.ControlURL == r.route.ControlURL &&
+		(!requireListed || (reservation.Listed != nil && *reservation.Listed))
+}
+
+func (r *hostedRoom) currentListing(ctx context.Context, requireListed bool) (backend.Room, bool) {
+	if !r.checkReservation(ctx, "active", requireListed) {
+		return backend.Room{}, false
+	}
+	return r.joinable(ctx)
 }
 
 func (r *hostedRoom) joinable(ctx context.Context) (backend.Room, bool) {

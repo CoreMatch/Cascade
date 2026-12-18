@@ -488,7 +488,7 @@ func (s *session) handleAuthChat(ctx context.Context, body []byte) bool {
 		return true
 	}
 	if localBuiltin && command.Name == "publish" && s.hostedEntry != nil {
-		s.publishHostedRoom(command.Arguments)
+		s.publishHostedRoom(ctx, command.Arguments)
 		return true
 	}
 	if s.avalonLobby && (localBuiltin || command.Source == "avalon") {

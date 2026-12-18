@@ -23,12 +23,35 @@ func TestHostedHandoffRequiresOneTimeTicketAndCreatorAdmission(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(backend.Snapshot{BackendID: "generation", GeneratedAt: created, ExactRoomInstanceBinding: true, Rooms: []backend.Room{{Code: "generation", Title: "Room", MaxPlayers: 10, Players: 1, CreatedAt: created}}})
 	}))
 	defer child.Close()
+	var managerMu sync.Mutex
+	state, listed := "ready", false
 	managerServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodDelete || r.Method == http.MethodPut {
+		managerMu.Lock()
+		defer managerMu.Unlock()
+		switch {
+		case r.Method == http.MethodDelete:
+			state = "closed"
+			w.WriteHeader(http.StatusNoContent)
+			return
+		case r.Method == http.MethodPut && strings.HasSuffix(r.URL.Path, "/admission"):
+			state = "active"
+			w.WriteHeader(http.StatusNoContent)
+			return
+		case r.Method == http.MethodPut && strings.HasSuffix(r.URL.Path, "/visibility"):
+			var update struct {
+				CreatorID string    `json:"creatorId"`
+				Created   time.Time `json:"roomCreatedAt"`
+				Listed    bool      `json:"listed"`
+			}
+			if json.NewDecoder(r.Body).Decode(&update) != nil || update.CreatorID != "creator" || !update.Created.Equal(created) || state != "active" {
+				w.WriteHeader(http.StatusConflict)
+				return
+			}
+			listed = update.Listed
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(backend.HostedReservation{ID: "generation", State: "ready", Room: &backend.HostedRoom{
+		_ = json.NewEncoder(w).Encode(backend.HostedReservation{ID: "generation", State: state, Listed: &listed, Room: &backend.HostedRoom{
 			BackendID: "generation", RoomCode: "generation", CreatedAt: created, GameAddress: "127.0.0.1:1234", ControlURL: child.URL,
 		}})
 	}))
@@ -41,7 +64,7 @@ func TestHostedHandoffRequiresOneTimeTicketAndCreatorAdmission(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := &Server{hosted: hosted}
+	server := &Server{hosted: hosted, rdb: &fakeAuthCache{uuid: "account", ok: true}}
 	ctx := context.Background()
 	creator := &session{server: server, playerID: "creator", haUserUUID: "account", lobbyRoomChooser: true, writeMu: new(sync.Mutex), locale: "en"}
 	room, err := creator.reserveHostedRoom(ctx, manager)
@@ -81,7 +104,7 @@ func TestHostedHandoffRequiresOneTimeTicketAndCreatorAdmission(t *testing.T) {
 	if creator.hostedEntry == nil || creator.hostedEntry.playerID != "creator" || hosted.useTicket(key) != nil {
 		t.Fatal("creator ticket was missing, misbound or reusable")
 	}
-	for _, action := range []func(){func() { creator.confirmHostedAdmission(ctx, "en") }, func() { creator.publishHostedRoom("") }} {
+	for _, action := range []func(){func() { creator.confirmHostedAdmission(ctx, "en") }, func() { creator.publishHostedRoom(ctx, "") }} {
 		done := make(chan struct{})
 		go func() { action(); close(done) }()
 		if message, err := protocol.ReadPacket(peer); err != nil || !strings.Contains(string(message.Body), room.code) {
@@ -104,6 +127,12 @@ func TestHostedHandoffRequiresOneTimeTicketAndCreatorAdmission(t *testing.T) {
 			t.Fatalf("guest could not join with room code %q: %v", code, err)
 		}
 		guest.entryCommitted.Store(false)
+	}
+	managerMu.Lock()
+	listed = false
+	managerMu.Unlock()
+	if listings := hosted.publicListings(ctx); len(listings) != 0 {
+		t.Fatalf("Cascade retained a listing withdrawn by the manager: %v", listings)
 	}
 	hosted.closeRoom(room)
 	if listings := hosted.publicListings(ctx); len(listings) != 0 || !room.closed() || guest.joinHostedRoom(ctx, room.code) {

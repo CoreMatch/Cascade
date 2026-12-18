@@ -12,13 +12,14 @@ import (
 )
 
 type HostedReservation struct {
-	ID    string      `json:"id"`
-	State string      `json:"state"`
-	Room  *HostedRoom `json:"room"`
+	ID     string      `json:"id"`
+	State  string      `json:"state"`
+	Room   *HostedRoom `json:"room"`
+	Listed *bool       `json:"listed,omitempty"`
 
 	// Competition fields (backend contract v1.11) describe a service-hosted
 	// room pinned to a fixture. Every one of them is absent for player-hosted
-	// reservations, so the existing lobby path is byte-identical to before.
+	// reservations.
 	CreatorID    string            `json:"creatorId,omitempty"`
 	HostKind     string            `json:"hostKind,omitempty"`
 	Generation   string            `json:"generation,omitempty"`
@@ -101,7 +102,7 @@ func (c *Client) HostedCapacity(ctx context.Context) (int, error) {
 
 func (c *Client) ReserveHostedRoom(ctx context.Context, creatorID, requestID string) (HostedReservation, error) {
 	var reservation HostedReservation
-	err := c.do(ctx, http.MethodPost, "/hosted-rooms", map[string]string{"creatorId": creatorID, "requestId": requestID}, &reservation, true)
+	err := c.do(ctx, http.MethodPost, "/hosted-rooms", map[string]any{"creatorId": creatorID, "requestId": requestID, "managedVisibility": true}, &reservation, true)
 	return reservation, err
 }
 
@@ -150,6 +151,11 @@ func (c *Client) HostedReservation(ctx context.Context, id string) (HostedReserv
 
 func (c *Client) ActivateHostedRoom(ctx context.Context, id, creatorID string) error {
 	return c.do(ctx, http.MethodPut, hostedReservationPath(id)+"/admission", map[string]string{"creatorId": creatorID}, nil, true)
+}
+
+func (c *Client) SetHostedVisibility(ctx context.Context, id, creatorID string, createdAt time.Time, listed bool) error {
+	body := map[string]any{"creatorId": creatorID, "roomCreatedAt": createdAt.UTC(), "listed": listed}
+	return c.do(ctx, http.MethodPut, hostedReservationPath(id)+"/visibility", body, nil, true)
 }
 
 func (c *Client) CloseHostedRoom(ctx context.Context, id string) error {

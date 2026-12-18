@@ -521,6 +521,17 @@ func (s *Server) handleRoutedConnectionWithArena(ctx context.Context, clientConn
 			if hostedEntry.creator {
 				defer s.hosted.closeRoom(hostedEntry.room)
 			}
+			requiredState := "active"
+			if hostedEntry.creator {
+				requiredState = "ready"
+			}
+			probe, cancel := context.WithTimeout(ctx, time.Second)
+			available := hostedEntry.room.checkReservation(probe, requiredState, false)
+			cancel()
+			if !available {
+				s.sendKick(clientConn, "This room entry is unavailable")
+				return
+			}
 			upstream, expectedRoom, expectedRoomCreatedAt = hostedEntry.room.client, hostedEntry.room.route.RoomCode, hostedEntry.room.route.CreatedAt
 			first, err = protocol.WithPreregisterQuery(first, expectedRoom)
 			if err != nil {
