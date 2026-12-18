@@ -35,7 +35,7 @@ func TestAdmissionIndependentlyPinsExactDestination(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &session{backendClient: client, sessionID: "sid", expectedRoom: "R17", expectedRoomCreatedAt: created}
+	s := &session{server: &Server{}, backendClient: client, sessionID: "sid", expectedRoom: "R17", expectedRoomCreatedAt: created}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	if done, failed := s.readBattleroomAdmission(ctx); done || failed {

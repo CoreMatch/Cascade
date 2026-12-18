@@ -95,7 +95,7 @@ func (s *session) joinLobbyRoom(ctx context.Context, code string) bool {
 		eligible := route.Backend.RoomJoinEligible(probeCtx, route.Room, s.playerID, s.playerName)
 		cancel()
 		if eligible && s.routeStillAvailable(route) {
-			return s.jumpToRoom(strings.TrimSpace(s.server.cfg.PublicGameHost), route)
+			return s.jumpToRoom(ctx, strings.TrimSpace(s.server.cfg.PublicGameHost), route)
 		}
 		break
 	}

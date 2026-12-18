@@ -55,6 +55,16 @@ type PublicationRoom struct {
 	LobbyPort int    `yaml:"lobby_port" json:"lobbyPort"`
 }
 
+// TransferTokenConfig grants a service access to specific live transfers.
+type TransferTokenConfig struct {
+	Token     string   `yaml:"token" json:"-"`
+	Principal string   `yaml:"principal"`
+	Scopes    []string `yaml:"scopes"`
+	Sources   []string `yaml:"sources"`
+	Targets   []string `yaml:"targets"`
+	Players   []string `yaml:"players"`
+}
+
 // CompetitionTokenConfig authorizes one competition service principal on the
 // /api/competition control plane. Scopes are separate authorities ("create",
 // "control", "renew"); a principal only gets what it is granted.
@@ -161,6 +171,7 @@ type Config struct {
 	PendingSessionTimeoutSec int
 	MCA                      MCAConfig
 	Competition              CompetitionConfig
+	TransferTokens           []TransferTokenConfig
 	RWArena                  RWArenaConfig
 	Publication              PublicationConfig
 }
@@ -210,6 +221,8 @@ type fileConfig struct {
 	MCA                      MCAConfig         `yaml:"mca"`
 	Competition              CompetitionConfig `yaml:"competition"`
 	RWArena                  RWArenaConfig     `yaml:"rw_arena"`
+
+	TransferTokens []TransferTokenConfig `yaml:"transfer_tokens"`
 
 	Publication PublicationConfig `yaml:"publication"`
 }
@@ -359,6 +372,7 @@ func fileConfigToConfig(fc fileConfig) Config {
 		PendingSessionTimeoutSec: fc.PendingSessionTimeoutSec,
 		MCA:                      fc.MCA,
 		Competition:              fc.Competition,
+		TransferTokens:           fc.TransferTokens,
 		RWArena:                  fc.RWArena,
 		HostedRoomsEnabled:       fc.HostedRoomsEnabled,
 		Publication:              fc.Publication,

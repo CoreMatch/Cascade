@@ -65,6 +65,7 @@ type Server struct {
 	arenaPortsMu sync.RWMutex
 	arenaPorts   map[int]context.Context
 	connections  atomic.Int32
+	transfers    transfers
 }
 
 func NewServer(cfg config.Config, logger *log.Logger, db database.Store, rdb *redis.Client, authClient *auth.Client, plugins *plugin.Hub) (*Server, error) {
@@ -445,7 +446,29 @@ func (s *Server) handleRoutedConnectionWithArena(ctx context.Context, clientConn
 	var lobbyRoomChooser bool
 	var expectedRoomCreatedAt time.Time
 	var hostedEntry *hostedTicket
-	if ingress != nil {
+	var movement *transferRecord
+	info, _ := protocol.DecodePreregister(first.Body)
+	if ingress == nil && strings.HasPrefix(info.Query, transferPrefix) {
+		port, ok := clientConn.LocalAddr().(*net.TCPAddr)
+		if ok {
+			movement = s.transfers.take(info.Query, port.Port, arena)
+		}
+		if movement == nil {
+			s.sendKick(clientConn, "This transfer is unavailable")
+			return
+		}
+		defer func() { s.transfers.finish(movement, "failed", "destination_not_admitted") }()
+		room := movement.target
+		if (forcedBackendID != "" && forcedBackendID != room.Backend.ID) || !s.transferRouteCurrent(room) {
+			s.sendKick(clientConn, "This transfer is unavailable")
+			return
+		}
+		upstream, expectedRoom, expectedRoomCreatedAt = room.Backend, room.Code, room.CreatedAt
+		first, err = protocol.WithPreregisterQuery(first, expectedRoom)
+		if err != nil {
+			return
+		}
+	} else if ingress != nil {
 		route, _, ok := s.publication.active(ingress.room, ingress.lobby)
 		if !ok {
 			s.sendKick(clientConn, "This room entry is unavailable")
@@ -579,7 +602,7 @@ func (s *Server) handleRoutedConnectionWithArena(ctx context.Context, clientConn
 		backendClient: upstream, sessionID: sessionID, expectedRoom: expectedRoom, expectedRoomCreatedAt: expectedRoomCreatedAt, publicationIngress: ingress,
 		writeMu: &sync.Mutex{}, lobbyRoomChooser: lobbyRoomChooser,
 		readAdmission: upstream.SupportsAdmissionStatus(),
-		hostedEntry:   hostedEntry, arenaAdmission: arena, arenaServerUUID: arenaServerUUID,
+		hostedEntry:   hostedEntry, arenaAdmission: arena, arenaServerUUID: arenaServerUUID, movement: movement,
 	}
 	sess.run(ctx)
 }

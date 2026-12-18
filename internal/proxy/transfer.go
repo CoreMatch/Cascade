@@ -1,0 +1,290 @@
+package proxy
+
+import (
+	"context"
+	"crypto/rand"
+	"net"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"cascade/internal/backend"
+	"cascade/internal/transfer"
+)
+
+const transferPrefix = "~goto~_"
+
+type transferKey struct {
+	principal string
+	requestID string
+}
+
+type transferRecord struct {
+	request         transfer.Request
+	receipt         transfer.Receipt
+	target          backend.JumpRoom
+	playerID        string
+	accountID       string
+	previousAttempt string
+	selector        string
+	expires         time.Time
+}
+
+type transfers struct {
+	mu       sync.Mutex
+	sessions map[string]*session
+	records  map[transferKey]*transferRecord
+	tickets  map[string]*transferRecord
+}
+
+func (t *transfers) track(s *session) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if s.ended.Load() {
+		return
+	}
+	if t.sessions == nil {
+		t.sessions = make(map[string]*session)
+	}
+	t.sessions[s.sessionID] = s
+}
+
+func (t *transfers) remove(s *session) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	s.ended.Store(true)
+	delete(t.sessions, s.sessionID)
+}
+
+func (t *transfers) session(id string) *session {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.sessions[id]
+}
+
+func (t *transfers) receipt(key transferKey) (transfer.Receipt, bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	record := t.records[key]
+	if record == nil {
+		return transfer.Receipt{}, false
+	}
+	return record.receipt, true
+}
+
+func (s *Server) FindTransferSession(grant transfer.Grant, playerID string) (transfer.Session, error) {
+	s.transfers.mu.Lock()
+	defer s.transfers.mu.Unlock()
+	var match *session
+	for _, current := range s.transfers.sessions {
+		if current.playerID == playerID && grant.AllowsSource(current.backendClient.ID, playerID) && current.guidanceIdentity.Load() != nil {
+			if match != nil {
+				return transfer.Session{}, transfer.ErrConflict
+			}
+			match = current
+		}
+	}
+	if match == nil {
+		return transfer.Session{}, transfer.ErrMissing
+	}
+	return transfer.Session{ID: match.sessionID, BackendID: match.backendClient.ID}, nil
+}
+
+func (s *Server) TransferReceipt(grant transfer.Grant, id string) (transfer.Receipt, error) {
+	if result, ok := s.transfers.receipt(transferKey{grant.Principal, id}); ok {
+		return result, nil
+	}
+	return transfer.Receipt{}, transfer.ErrMissing
+}
+
+func (s *Server) RequestTransfer(ctx context.Context, grant transfer.Grant, req transfer.Request) (transfer.Receipt, error) {
+	if !validTransferID(req.RequestID) || !validTransferID(req.SourceSessionID) ||
+		!validTransferID(req.TargetBackendID) || (req.Room != nil && !validTransferID(req.Room.Code)) {
+		return transfer.Receipt{}, transfer.ErrInvalid
+	}
+	key := transferKey{grant.Principal, req.RequestID}
+	if receipt, found, same := s.transfers.retry(key, req); found {
+		if !same {
+			return transfer.Receipt{}, transfer.ErrConflict
+		}
+		return receipt, nil
+	}
+	source := s.transfers.session(req.SourceSessionID)
+	if source == nil {
+		return transfer.Receipt{}, transfer.ErrMissing
+	}
+	if !grant.AllowsSource(source.backendClient.ID, source.playerID) || !containsBackend(grant.Targets, req.TargetBackendID) {
+		return transfer.Receipt{}, transfer.ErrDenied
+	}
+	target, ok := s.lookupTransferTarget(source, req)
+	if !ok {
+		return transfer.Receipt{}, transfer.ErrUnavailable
+	}
+	return s.dispatchTransfer(ctx, source, key, req, target)
+}
+
+func containsBackend(list []string, id string) bool {
+	for _, allowed := range list {
+		if id == allowed {
+			return true
+		}
+	}
+	return false
+}
+
+func validTransferID(s string) bool {
+	return s != "" && len(s) <= 128 && !strings.ContainsAny(s, " \t\r\n/\\")
+}
+
+func (s *Server) lookupTransferTarget(source *session, req transfer.Request) (backend.JumpRoom, bool) {
+	for _, room := range source.roomRoutes() {
+		if room.Backend.ID == req.TargetBackendID && room.ExactBinding &&
+			(req.Room == nil || (strings.EqualFold(req.Room.Code, room.Code) &&
+				(req.Room.CreatedAt.IsZero() || req.Room.CreatedAt.Equal(room.CreatedAt)))) {
+			return room, true
+		}
+	}
+	return backend.JumpRoom{}, false
+}
+
+func (t *transfers) retry(key transferKey, req transfer.Request) (transfer.Receipt, bool, bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	prior := t.records[key]
+	if prior == nil {
+		return transfer.Receipt{}, false, false
+	}
+	old := prior.request
+	return prior.receipt, true, old.SourceSessionID == req.SourceSessionID && old.TargetBackendID == req.TargetBackendID &&
+		((old.Room == nil && req.Room == nil) || (old.Room != nil && req.Room != nil && old.Room.Code == req.Room.Code &&
+			old.Room.CreatedAt.Equal(req.Room.CreatedAt)))
+}
+
+func (s *Server) dispatchTransfer(ctx context.Context, source *session, key transferKey, req transfer.Request, target backend.JumpRoom) (transfer.Receipt, error) {
+	if source.currentTransferIdentity() == nil || source.ended.Load() || source.admittedRoom.Load() == nil {
+		return transfer.Receipt{}, transfer.ErrDenied
+	}
+	probe, cancel := context.WithTimeout(ctx, time.Second)
+	eligible := target.Backend.SupportsAdmissionStatus() &&
+		target.Backend.RoomJoinEligible(probe, target.Room, source.playerID, source.playerName)
+	cancel()
+	if !eligible || !source.routeStillAvailable(target) || ctx.Err() != nil {
+		return transfer.Receipt{}, transfer.ErrUnavailable
+	}
+	identity := source.currentTransferIdentity()
+	if identity == nil {
+		return transfer.Receipt{}, transfer.ErrDenied
+	}
+	record := &transferRecord{
+		request: req, target: target, playerID: source.playerID, accountID: identity.uuid,
+		selector: transferPrefix + rand.Text(), expires: time.Now().Add(35 * time.Second),
+		receipt: transfer.Receipt{
+			RequestID: req.RequestID, SourceSessionID: req.SourceSessionID, TargetBackendID: target.Backend.ID,
+			Room: transfer.Room{Code: target.Code, CreatedAt: target.CreatedAt}, State: "accepted",
+		},
+	}
+	if source.arenaAdmission != nil {
+		record.previousAttempt = source.arenaAdmission.attempt.ID
+	}
+	book := &s.transfers
+	book.mu.Lock()
+	if book.records[key] != nil || source.ended.Load() || source.guidanceIdentity.Load() != identity || !source.claimEntry() {
+		book.mu.Unlock()
+		if receipt, found, same := book.retry(key, req); found && same {
+			return receipt, nil
+		}
+		return transfer.Receipt{}, transfer.ErrConflict
+	}
+	if book.records == nil {
+		book.records = make(map[transferKey]*transferRecord)
+		book.tickets = make(map[string]*transferRecord)
+	}
+	book.records[key] = record
+	book.tickets[record.selector] = record
+	book.mu.Unlock()
+	time.AfterFunc(time.Until(record.expires), func() {
+		if book.finish(record, "expired", "admission_deadline") {
+			source.entryCommitted.Store(false)
+		}
+	})
+	time.AfterFunc(5*time.Minute, func() {
+		book.mu.Lock()
+		delete(book.records, key)
+		book.mu.Unlock()
+	})
+
+	address := net.JoinHostPort(strings.TrimSpace(s.cfg.PublicGameHost), strconv.Itoa(target.Port)) + "/" + record.selector
+	if err := source.writeHostedReconnect(address); err != nil {
+		book.finish(record, "failed", "redirect_write_failed")
+		source.entryCommitted.Store(false)
+	} else {
+		book.advance(record, "accepted", "redirected")
+	}
+	result, _ := book.receipt(key)
+	return result, nil
+}
+
+func (s *session) currentTransferIdentity() *guidanceIdentity {
+	identity := s.guidanceIdentity.Load()
+	if identity == nil || s.arenaVerified.Load() {
+		return identity
+	}
+	if s.server.rdb != nil {
+		if uuid, ok := s.server.rdb.IsAuthenticated(s.playerID); ok && uuid == identity.uuid {
+			return identity
+		}
+	}
+	return nil
+}
+
+func (t *transfers) take(selector string, port int, arena *arenaAdmission) *transferRecord {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	record := t.tickets[selector]
+	if record == nil || record.target.Port != port || !time.Now().Before(record.expires) {
+		return nil
+	}
+	if record.previousAttempt == "" {
+		if arena != nil {
+			return nil
+		}
+	} else if arena == nil || !arena.transfer || arena.previousAttempt != record.previousAttempt {
+		return nil
+	}
+	delete(t.tickets, selector)
+	return record
+}
+
+func (t *transfers) advance(record *transferRecord, from, to string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if record.receipt.State == from || (from == "redirected" && record.receipt.State == "accepted") {
+		record.receipt.State = to
+	}
+}
+
+func (t *transfers) finish(record *transferRecord, state, reason string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	switch record.receipt.State {
+	case "accepted", "redirected", "bound":
+		record.receipt.State, record.receipt.Reason = state, reason
+		delete(t.tickets, record.selector)
+		return true
+	}
+	return false
+}
+
+func (s *Server) transferRouteCurrent(expected backend.JumpRoom) bool {
+	if !expected.Backend.SupportsAdmissionStatus() {
+		return false
+	}
+	for _, current := range s.directory.JumpRooms("") {
+		if routeKey(expected) == routeKey(current) {
+			return true
+		}
+	}
+	lobby, ok := s.arenaLobbyReturn()
+	return ok && routeKey(expected) == routeKey(lobby)
+}

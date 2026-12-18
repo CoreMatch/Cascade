@@ -29,10 +29,11 @@ const (
 var errArenaControlFrame = errors.New("invalid Arena control frame")
 
 type arenaAdmission struct {
-	attempt  auth.RWArenaAttempt
-	grant    auth.RWArenaGrant
-	profile  *auth.RWArmorialProfile
-	transfer bool
+	attempt         auth.RWArenaAttempt
+	grant           auth.RWArenaGrant
+	profile         *auth.RWArmorialProfile
+	transfer        bool
+	previousAttempt string
 }
 
 type arenaHello struct {
@@ -337,7 +338,7 @@ func handleRWConnection(
 				return nil, false
 			}
 			_ = conn.SetDeadline(time.Time{})
-			admission := &arenaAdmission{attempt: attempt, profile: profile, transfer: hello.PreviousAttemptID != ""}
+			admission := &arenaAdmission{attempt: attempt, profile: profile, transfer: hello.PreviousAttemptID != "", previousAttempt: hello.PreviousAttemptID}
 			if grant != nil {
 				admission.grant = *grant
 			}

@@ -21,6 +21,8 @@ import (
 type ProxyOption func(*proxyOptions)
 
 type proxyOptions struct {
+	transfer          TransferService
+	transferTokens    []config.TransferTokenConfig
 	competition       CompetitionService
 	competitionTokens []config.CompetitionTokenConfig
 	arenaLobby        arenaLobbyOptions

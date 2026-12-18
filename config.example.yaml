@@ -192,3 +192,13 @@ mca:
 #       room_code: GW01
 #       code_port: 5211
 #       lobby_port: 5212
+
+# Dedicated service grants for /api/transfers and /api/transfer-sessions.
+# Grant only the game player IDs and backend IDs the service may route.
+# transfer_tokens:
+#   - token: "replace-with-a-random-service-token"
+#     principal: "tournament-router"
+#     scopes: ["request", "read"]
+#     sources: ["lobby"]
+#     targets: ["match"]
+#     players: ["native-game-player-id"]

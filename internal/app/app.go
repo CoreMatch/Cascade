@@ -109,7 +109,7 @@ func New(cfg config.Config, logger *log.Logger, sdkFS embed.FS) *App {
 	if err != nil {
 		logger.Fatalf("failed to initialize proxy: %v", err)
 	}
-	options := []api.ProxyOption{api.WithCompetition(proxyServer, cfg.Competition.Tokens)}
+	options := []api.ProxyOption{api.WithCompetition(proxyServer, cfg.Competition.Tokens), api.WithTransfer(proxyServer, cfg.TransferTokens)}
 	if settings := cfg.RWArena; settings.Resource != "" || settings.Deployment != "" || settings.Lobby != "" ||
 		settings.Room != "" || settings.Principal != "" || settings.VerifierID != "" || settings.VerifierKey != "" {
 		verifier, err := auth.NewArenaServiceVerifier(cfg.HRPAuthURL, settings.Resource, settings.VerifierID, settings.VerifierKey)

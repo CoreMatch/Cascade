@@ -129,6 +129,7 @@ func ProxyRouter(server ProxyService, authClient *auth.Client, db database.Store
 	engine.GET("/api/rw/lobby-projection", options.arenaLobby.read)
 	engine.POST("/api/rw/bindings/decision", options.arenaBinding.decide)
 	registerCompetitionRoutes(engine, options.competition, options.competitionTokens)
+	registerTransferRoutes(engine, options.transfer, options.transferTokens)
 	registerAccountRoutes(engine, authClient, db)
 	registerInternalRoutes(engine, authClient, db)
 	return engine

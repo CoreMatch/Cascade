@@ -260,7 +260,7 @@ func (s *session) routeToBackend(d mcacascade.Decision, locale string) {
 	s.writeMu.Lock()
 	writeErr := protocol.WritePacket(s.client, packet)
 	s.writeMu.Unlock()
-	if writeErr != nil && s.lobbyRoomChooser {
+	if writeErr != nil {
 		s.entryCommitted.Store(false)
 	}
 	if writeErr == nil && s.server.plugins != nil {

@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -20,6 +21,7 @@ import (
 	"cascade/internal/i18n"
 	"cascade/internal/plugin"
 	"cascade/internal/protocol"
+	"cascade/internal/transfer"
 )
 
 type session struct {
@@ -59,6 +61,8 @@ type session struct {
 	promptID              int32
 	dialogs               dialogState
 	entryCommitted        atomic.Bool
+	ended                 atomic.Bool
+	movement              *transferRecord
 	// routeOnce guarantees the MCA assignment query runs at most once per
 	// session even though it can be triggered from two places (identity
 	// binding with restored auth, and a successful /login or /claim).
@@ -107,6 +111,7 @@ func (s *session) run(ctx context.Context) {
 	if s.hostedEntry != nil && s.bound.Load() && ctx.Err() == nil {
 		_ = s.writeHostedReconnect(s.server.hosted.lobbyAddress)
 	}
+	s.server.transfers.remove(s)
 	s.logSessionEnd(firstErr)
 	cancel()
 	_ = s.client.Close()
@@ -151,6 +156,9 @@ func (s *session) clientToBackend(ctx context.Context) error {
 			// A backend may answer as soon as a successful registration is
 			// forwarded. Publish the completed identity bind before that write.
 			s.bound.Store(true)
+			if s.movement != nil {
+				s.server.transfers.advance(s.movement, "redirected", "bound")
+			}
 			if s.forwarded != nil {
 				go s.forwarded.maintain(ctx, s)
 			}
@@ -284,6 +292,10 @@ func (s *session) bindRegisteredPlayer(ctx context.Context, body []byte) error {
 	}
 	if entry := s.hostedEntry; entry != nil && (!s.authenticated || s.playerID != entry.playerID || s.haUserUUID != entry.accountID || entry.room.closed()) {
 		return errors.New("hosted entry does not match the signed-in player or room")
+	}
+	if s.movement != nil && (!s.authenticated || s.playerID != s.movement.playerID ||
+		s.haUserUUID != s.movement.accountID || !time.Now().Before(s.movement.expires)) {
+		return errors.New("transfer does not match the current signed-in identity")
 	}
 	token, err := s.server.signer.Sign(s.backendClient.ID, s.sessionID, playerID, time.Now())
 	if err != nil {
@@ -618,6 +630,10 @@ func (s *session) readBattleroomAdmission(ctx context.Context) (done, failed boo
 		return false, true
 	}
 	s.admittedRoom.Store(&admitted.RoomCode)
+	s.server.transfers.track(s)
+	if s.movement != nil {
+		s.server.transfers.finish(s.movement, "admitted", "")
+	}
 	if s.hostedEntry != nil {
 		if identity := s.guidanceIdentity.Load(); identity != nil {
 			s.confirmHostedAdmission(ctx, identity.locale)
@@ -1039,8 +1055,7 @@ func (s *session) commandGoto(ctx context.Context, args []string) {
 		probeCtx, cancel := context.WithTimeout(ctx, time.Second)
 		eligible := room.Backend.RoomJoinEligible(probeCtx, room.Room, s.playerID, s.playerName)
 		cancel()
-		if eligible && s.routeStillAvailable(room) {
-			s.jumpToRoom(host, room)
+		if eligible && s.routeStillAvailable(room) && s.jumpToRoom(ctx, host, room) {
 			return
 		}
 		break
@@ -1048,7 +1063,18 @@ func (s *session) commandGoto(ctx context.Context, args []string) {
 	s.reply(i18n.T(s.locale, "msg.goto_not_found", args[0]))
 }
 
-func (s *session) jumpToRoom(host string, room backend.JumpRoom) bool {
+func (s *session) jumpToRoom(ctx context.Context, host string, room backend.JumpRoom) bool {
+	if room.ExactBinding && room.Backend.SupportsAdmissionStatus() && s.readAdmission &&
+		(s.server.cfg.RequireChatSignIn || s.guidanceIdentity.Load() != nil) {
+		req := transfer.Request{
+			RequestID: rand.Text(), SourceSessionID: s.sessionID, TargetBackendID: room.Backend.ID,
+			Room: &transfer.Room{Code: room.Code, CreatedAt: room.CreatedAt},
+		}
+		ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		result, err := s.server.dispatchTransfer(ctx, s, transferKey{"", req.RequestID}, req, room)
+		return err == nil && result.State != "failed" && result.State != "expired"
+	}
 	if !s.claimEntry() {
 		return false
 	}
@@ -1062,14 +1088,14 @@ func (s *session) jumpToRoom(host string, room backend.JumpRoom) bool {
 	s.writeMu.Lock()
 	err := protocol.WritePacket(s.client, protocol.EncodeReconnect(target))
 	s.writeMu.Unlock()
-	if err != nil && s.lobbyRoomChooser {
+	if err != nil {
 		s.entryCommitted.Store(false)
 	}
 	return err == nil
 }
 
 func (s *session) claimEntry() bool {
-	return !s.lobbyRoomChooser || s.entryCommitted.CompareAndSwap(false, true)
+	return s.entryCommitted.CompareAndSwap(false, true)
 }
 
 func (s *session) roomRoutes() []backend.JumpRoom {
