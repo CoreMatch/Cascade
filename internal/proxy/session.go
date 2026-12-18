@@ -51,9 +51,11 @@ type session struct {
 	forwarded             *forwardedConnection
 	admittedRoom          atomic.Pointer[string]
 	readAdmission         bool
+	lobbyReady            atomic.Pointer[lobbyArrival]
 	interactiveAuthStage  authPromptStage
 	interactiveAuthValue  string
 	lobbyRoomChooser      bool
+	initialLobby          bool
 	avalonLobby           bool
 	avalonPrompt          int32
 	roomPromptOpen        bool
@@ -178,6 +180,7 @@ func (s *session) clientToBackend(ctx context.Context) error {
 			} else if s.movement == nil || !s.movement.returnToLobby {
 				s.beginLobbySelection(ctx)
 			}
+			s.maybeEmitLobbyReady()
 			s.maybeRouteToMatch(ctx)
 			if s.isArmorial() {
 				continue
@@ -581,19 +584,28 @@ func (s *session) activateSignIn(uuid string) bool {
 		}
 	}
 	s.haUserUUID, s.authenticated = uuid, true
+	s.guidanceIdentity.Store(nil)
 	s.updateGuidanceIdentity()
 	return true
 }
 
 type guidanceIdentity struct {
-	uuid   string
-	locale string
+	version string
+	uuid    string
+	locale  string
 }
 
 // updateGuidanceIdentity publishes a read-only snapshot from the client packet loop.
 func (s *session) updateGuidanceIdentity() {
 	if s.authenticated {
-		s.guidanceIdentity.Store(&guidanceIdentity{uuid: s.haUserUUID, locale: s.locale})
+		version := ""
+		if old := s.guidanceIdentity.Load(); old != nil && old.uuid == s.haUserUUID {
+			version = old.version
+		}
+		if version == "" {
+			version = rand.Text()
+		}
+		s.guidanceIdentity.Store(&guidanceIdentity{uuid: s.haUserUUID, locale: s.locale, version: version})
 	} else {
 		s.guidanceIdentity.Store(nil)
 	}
@@ -647,6 +659,7 @@ func (s *session) readBattleroomAdmission(ctx context.Context) (done, failed boo
 	}
 	s.admittedRoom.Store(&admitted.RoomCode)
 	s.server.transfers.track(s)
+	s.maybeEmitLobbyReady()
 	if s.movement != nil {
 		s.server.transfers.finish(s.movement, "admitted", "")
 	}
@@ -787,6 +800,7 @@ func (s *session) loginCredentials(ctx context.Context, identifier, password str
 	}
 	s.reply(i18n.T(s.locale, "msg.auth_success"))
 	s.beginLobbySelection(ctx)
+	s.maybeEmitLobbyReady()
 	s.maybeRouteToMatch(ctx)
 }
 
@@ -874,6 +888,7 @@ func (s *session) claimCredentials(ctx context.Context, email, password string) 
 	}
 	s.reply(i18n.T(s.locale, "msg.claim_success"))
 	s.beginLobbySelection(ctx)
+	s.maybeEmitLobbyReady()
 	s.maybeRouteToMatch(ctx)
 }
 

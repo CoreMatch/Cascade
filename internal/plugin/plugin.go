@@ -54,6 +54,7 @@ const (
 	// EventPlayerRouted 跳转包（178）已发出，玩家正在被送往目标后端
 	EventPlayerRouted      = "player.routed"
 	EventTransferCompleted = "transfer.completed"
+	EventLobbyReady        = "player.lobby_ready"
 )
 
 // allEventNames 协商与投递共用的事件全集
@@ -62,6 +63,7 @@ var allEventNames = []string{
 	EventPlayerRoute,
 	EventPlayerRouted,
 	EventTransferCompleted,
+	EventLobbyReady,
 }
 
 // EventNames 返回事件全集副本（测试与文档用）

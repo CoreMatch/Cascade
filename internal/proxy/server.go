@@ -443,7 +443,7 @@ func (s *Server) handleRoutedConnectionWithArena(ctx context.Context, clientConn
 	// targets its configured backend and can also pin a room instance.
 	var upstream *backend.Client
 	var expectedRoom string
-	var lobbyRoomChooser bool
+	var lobbyRoomChooser, initialLobby bool
 	var expectedRoomCreatedAt time.Time
 	var hostedEntry *hostedTicket
 	var movement *transferRecord
@@ -563,7 +563,8 @@ func (s *Server) handleRoutedConnectionWithArena(ctx context.Context, clientConn
 				return
 			}
 		} else {
-			lobbyRoomChooser = (s.cfg.RequireChatSignIn || armorial) && s.cfg.LobbyRoomChooser && strings.TrimSpace(info.Query) == ""
+			initialLobby = strings.TrimSpace(info.Query) == "" && (arena == nil || !arena.transfer)
+			lobbyRoomChooser = (s.cfg.RequireChatSignIn || armorial) && s.cfg.LobbyRoomChooser && initialLobby
 			upstream, err = s.directory.RouteInitial(info.Query)
 			if err != nil {
 				s.sendKick(clientConn, "No available backend")
@@ -602,7 +603,7 @@ func (s *Server) handleRoutedConnectionWithArena(ctx context.Context, clientConn
 	sess := &session{
 		server: s, client: clientConn, backend: backendConn,
 		backendClient: upstream, sessionID: sessionID, expectedRoom: expectedRoom, expectedRoomCreatedAt: expectedRoomCreatedAt, publicationIngress: ingress,
-		writeMu: &sync.Mutex{}, lobbyRoomChooser: lobbyRoomChooser,
+		writeMu: &sync.Mutex{}, lobbyRoomChooser: lobbyRoomChooser, initialLobby: initialLobby,
 		readAdmission: upstream.SupportsAdmissionStatus(),
 		hostedEntry:   hostedEntry, arenaAdmission: arena, arenaServerUUID: arenaServerUUID, movement: movement,
 	}

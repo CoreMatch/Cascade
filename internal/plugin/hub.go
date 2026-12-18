@@ -284,7 +284,7 @@ func (p *Plugin) run() {
 			continue
 		}
 
-		if rec.Recipient != "" && (!p.matchesTransferRecipient(rec.Recipient) || time.Now().UnixMilli() >= rec.DeadlineMs) {
+		if rec.Recipient != "" && (!p.matchesTransferRecipient(rec.Recipient) || (rec.Event == EventLobbyReady && !p.entry.LobbyReady) || time.Now().UnixMilli() >= rec.DeadlineMs) {
 			p.queue.pop()
 			p.dropped.Add(1)
 			continue

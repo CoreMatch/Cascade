@@ -57,13 +57,14 @@ type PublicationRoom struct {
 
 // TransferTokenConfig grants a service access to specific live transfers.
 type TransferTokenConfig struct {
-	Token      string   `yaml:"token" json:"-"`
-	Principal  string   `yaml:"principal"`
-	Scopes     []string `yaml:"scopes"`
-	Sources    []string `yaml:"sources"`
-	Targets    []string `yaml:"targets"`
-	Players    []string `yaml:"players"`
-	Namespaces []string `yaml:"namespaces"`
+	Token         string   `yaml:"token" json:"-"`
+	Principal     string   `yaml:"principal"`
+	Scopes        []string `yaml:"scopes"`
+	Sources       []string `yaml:"sources"`
+	Targets       []string `yaml:"targets"`
+	Players       []string `yaml:"players"`
+	Namespaces    []string `yaml:"namespaces"`
+	LobbyArrivals bool     `yaml:"lobby_arrivals"`
 }
 
 // CompetitionTokenConfig authorizes one competition service principal on the

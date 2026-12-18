@@ -45,6 +45,7 @@ type Config struct {
 // Entry 单个插件的运营配置
 type Entry struct {
 	TransferPrincipal string `json:"transferPrincipal,omitempty"`
+	LobbyReady        bool   `json:"lobbyReady,omitempty"`
 	// CommandPluginID grants command ownership to the matching authenticated manifest ID.
 	CommandPluginID string `json:"commandPluginId,omitempty"`
 	// Name 插件名，唯一，用于日志与状态
@@ -148,6 +149,9 @@ func (c *Config) validate() error {
 			return fmt.Errorf("plugin: duplicate entry name %q", e.Name)
 		}
 		seen[e.Name] = true
+		if e.LobbyReady && e.TransferPrincipal == "" {
+			return fmt.Errorf("plugin: %s lobbyReady requires transferPrincipal", e.Name)
+		}
 		if principal := e.TransferPrincipal; principal != "" {
 			if !commandIdentifier.MatchString(principal) || transferOwners[principal] {
 				return fmt.Errorf("plugin: invalid or duplicate transfer principal %q", principal)

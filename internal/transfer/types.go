@@ -38,6 +38,7 @@ func (t *Tournament) Valid() bool {
 type Request struct {
 	RequestID       string      `json:"requestId"`
 	SourceSessionID string      `json:"sourceSessionId"`
+	LobbyArrivalRef string      `json:"lobbyArrivalRef,omitempty"`
 	TargetBackendID string      `json:"targetBackendId"`
 	Room            *Room       `json:"room,omitempty"`
 	Extensions      *Extensions `json:"extensions,omitempty"`
@@ -58,11 +59,12 @@ type Session struct {
 }
 
 type Grant struct {
-	Principal  string
-	Sources    []string
-	Targets    []string
-	Players    []string
-	Namespaces []string
+	Principal     string
+	Sources       []string
+	Targets       []string
+	Players       []string
+	Namespaces    []string
+	LobbyArrivals bool
 }
 
 func (g Grant) AllowsSource(backendID, playerID string) bool {

@@ -104,7 +104,7 @@ func (s *Server) TransferReceipt(grant transfer.Grant, id string) (transfer.Rece
 
 func (s *Server) RequestTransfer(ctx context.Context, grant transfer.Grant, req transfer.Request) (transfer.Receipt, error) {
 	if !validTransferID(req.RequestID) || !validTransferID(req.SourceSessionID) ||
-		!validTransferID(req.TargetBackendID) || (req.Room != nil && !validTransferID(req.Room.Code)) {
+		!validTransferID(req.TargetBackendID) || (req.LobbyArrivalRef != "" && !validTransferID(req.LobbyArrivalRef)) || (req.Room != nil && !validTransferID(req.Room.Code)) {
 		return transfer.Receipt{}, transfer.ErrInvalid
 	}
 	if req.Extensions != nil {
@@ -127,7 +127,13 @@ func (s *Server) RequestTransfer(ctx context.Context, grant transfer.Grant, req 
 	if source == nil {
 		return transfer.Receipt{}, transfer.ErrMissing
 	}
-	if !grant.AllowsSource(source.backendClient.ID, source.playerID) || !slices.Contains(grant.Targets, req.TargetBackendID) {
+	allowed := grant.AllowsSource(source.backendClient.ID, source.playerID)
+	if req.LobbyArrivalRef != "" {
+		allowed = grant.LobbyArrivals && slices.Contains(grant.Sources, source.backendClient.ID) &&
+			s.plugins.HasLobbyReadyRecipient(grant.Principal) &&
+			source.validLobbyArrival(req.LobbyArrivalRef, source.currentTransferIdentity())
+	}
+	if !allowed || !slices.Contains(grant.Targets, req.TargetBackendID) {
 		return transfer.Receipt{}, transfer.ErrDenied
 	}
 	target, ok := s.lookupTransferTarget(source, req)
@@ -160,7 +166,7 @@ func (t *transfers) retry(key transferKey, req transfer.Request) (transfer.Recei
 		return transfer.Receipt{}, false, false
 	}
 	old := prior.request
-	return prior.receipt, true, old.SourceSessionID == req.SourceSessionID && old.TargetBackendID == req.TargetBackendID && sameTransferExtensions(old.Extensions, req.Extensions) &&
+	return prior.receipt, true, old.SourceSessionID == req.SourceSessionID && old.LobbyArrivalRef == req.LobbyArrivalRef && old.TargetBackendID == req.TargetBackendID && sameTransferExtensions(old.Extensions, req.Extensions) &&
 		((old.Room == nil && req.Room == nil) || (old.Room != nil && req.Room != nil && old.Room.Code == req.Room.Code &&
 			old.Room.CreatedAt.Equal(req.Room.CreatedAt)))
 }
@@ -185,7 +191,7 @@ func (s *Server) dispatchTransfer(ctx context.Context, source *session, key tran
 		return transfer.Receipt{}, transfer.ErrUnavailable
 	}
 	identity := source.currentTransferIdentity()
-	if identity == nil {
+	if identity == nil || (req.LobbyArrivalRef != "" && !source.validLobbyArrival(req.LobbyArrivalRef, identity)) {
 		return transfer.Receipt{}, transfer.ErrDenied
 	}
 	record := &transferRecord{
