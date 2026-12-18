@@ -215,6 +215,10 @@ func (s *session) reserveHostedRoom(ctx context.Context, manager *backend.Client
 	if err != nil {
 		return nil, err
 	}
+	// Older children may not advertise optional state capabilities.
+	probe, cancel := context.WithTimeout(ctx, time.Second)
+	_ = client.Health(probe)
+	cancel()
 	h := s.server.hosted
 	room := &hostedRoom{id: id, manager: manager, client: client, route: route, done: make(chan struct{})}
 	var directoryRooms []backend.Room

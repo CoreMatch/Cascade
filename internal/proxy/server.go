@@ -567,7 +567,8 @@ func (s *Server) handleRoutedConnectionWithArena(ctx context.Context, clientConn
 		server: s, client: clientConn, backend: backendConn,
 		backendClient: upstream, sessionID: sessionID, expectedRoom: expectedRoom, expectedRoomCreatedAt: expectedRoomCreatedAt, publicationIngress: ingress,
 		writeMu: &sync.Mutex{}, lobbyRoomChooser: lobbyRoomChooser,
-		hostedEntry: hostedEntry, arenaAdmission: arena, arenaServerUUID: arenaServerUUID,
+		readAdmission: upstream.SupportsAdmissionStatus(),
+		hostedEntry:   hostedEntry, arenaAdmission: arena, arenaServerUUID: arenaServerUUID,
 	}
 	sess.run(ctx)
 }

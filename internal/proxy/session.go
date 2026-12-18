@@ -48,6 +48,7 @@ type session struct {
 	guidanceIdentity      atomic.Pointer[guidanceIdentity]
 	forwarded             *forwardedConnection
 	admittedRoom          atomic.Pointer[string]
+	readAdmission         bool
 	interactiveAuthStage  authPromptStage
 	interactiveAuthValue  string
 	lobbyRoomChooser      bool
@@ -70,7 +71,7 @@ func (s *session) run(ctx context.Context) {
 	errs := make(chan error, 2)
 	go func() { errs <- s.clientToBackend(sessionCtx) }()
 	go func() { errs <- s.backendToClient(sessionCtx) }()
-	if s.server.cfg.RequireChatSignIn {
+	if s.server.cfg.RequireChatSignIn || s.readAdmission {
 		go s.waitForBattleroom(sessionCtx)
 	}
 	healthInterval := time.Duration(s.server.cfg.HealthIntervalSec) * time.Second
@@ -578,13 +579,51 @@ func (s *session) waitForBattleroom(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if identity := s.guidanceIdentity.Load(); s.bound.Load() && identity != nil {
-				if s.tryBattleroomGuidance(ctx, identity) {
+			if !s.bound.Load() {
+				continue
+			}
+			if s.readAdmission && s.admittedRoom.Load() == nil {
+				if done, failed := s.readBattleroomAdmission(ctx); failed {
+					s.kick("The selected room is unavailable")
+					_ = s.backend.Close()
 					return
+				} else if !done {
+					continue
 				}
+			}
+			if !s.server.cfg.RequireChatSignIn {
+				return
+			}
+			if identity := s.guidanceIdentity.Load(); identity != nil && s.tryBattleroomGuidance(ctx, identity) {
+				return
 			}
 		}
 	}
+}
+
+func (s *session) readBattleroomAdmission(ctx context.Context) (done, failed bool) {
+	request, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	admitted, pending, err := s.backendClient.SessionAdmission(request, s.sessionID)
+	if err != nil {
+		var apiErr *backend.APIError
+		return false, errors.As(err, &apiErr) && apiErr.Status >= 400 && apiErr.Status < 500
+	}
+	if pending || ctx.Err() != nil {
+		return false, false
+	}
+	if admitted.BackendID != s.backendClient.ID || admitted.RoomCode == "" || admitted.RoomCreatedAt.IsZero() ||
+		(s.expectedRoom != "" && admitted.RoomCode != s.expectedRoom) ||
+		(!s.expectedRoomCreatedAt.IsZero() && !admitted.RoomCreatedAt.Equal(s.expectedRoomCreatedAt)) {
+		return false, true
+	}
+	s.admittedRoom.Store(&admitted.RoomCode)
+	if s.hostedEntry != nil {
+		if identity := s.guidanceIdentity.Load(); identity != nil {
+			s.confirmHostedAdmission(ctx, identity.locale)
+		}
+	}
+	return true, false
 }
 
 // tryBattleroomGuidance returns true when guidance is complete or the backend
@@ -608,11 +647,13 @@ func (s *session) tryBattleroomGuidance(ctx context.Context, identity *guidanceI
 		return false
 	}
 	if ctx.Err() == nil {
-		if roomCode != "" {
+		if !s.readAdmission && roomCode != "" {
 			s.admittedRoom.Store(&roomCode)
 		}
 		if s.hostedEntry != nil {
-			s.confirmHostedAdmission(ctx, identity.locale)
+			if !s.readAdmission {
+				s.confirmHostedAdmission(ctx, identity.locale)
+			}
 		} else {
 			s.reply(s.battleroomGuidance(ctx, identity.locale))
 		}
