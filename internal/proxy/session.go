@@ -46,6 +46,7 @@ type session struct {
 	arenaVerified         atomic.Bool
 	bound                 atomic.Bool
 	guidanceIdentity      atomic.Pointer[guidanceIdentity]
+	forwarded             *forwardedConnection
 	admittedRoom          atomic.Pointer[string]
 	interactiveAuthStage  authPromptStage
 	interactiveAuthValue  string
@@ -53,6 +54,7 @@ type session struct {
 	roomPromptOpen        bool
 	lobbyPage             int
 	promptID              int32
+	dialogs               dialogState
 	entryCommitted        atomic.Bool
 	// routeOnce guarantees the MCA assignment query runs at most once per
 	// session even though it can be triggered from two places (identity
@@ -146,6 +148,9 @@ func (s *session) clientToBackend(ctx context.Context) error {
 			// A backend may answer as soon as a successful registration is
 			// forwarded. Publish the completed identity bind before that write.
 			s.bound.Store(true)
+			if s.forwarded != nil {
+				go s.forwarded.maintain(ctx, s)
+			}
 			if projectedErr := s.forwardArmorialRegistration(projected); projectedErr != nil {
 				return projectedErr
 			}
@@ -162,13 +167,29 @@ func (s *session) clientToBackend(ctx context.Context) error {
 		} else if !s.bound.Load() {
 			return errors.New("client sent game data before identity binding")
 		}
-		if packet.Type == protocol.TypeRelayServerTypeReply && s.handleInputReply(ctx, packet.Body) {
-			continue
+		if packet.Type == protocol.TypeRelayServerTypeReply || packet.Type == protocol.TypeChatReceive {
+			var handled bool
+			if packet.Type == protocol.TypeRelayServerTypeReply && s.forwarded != nil {
+				packet, handled = s.routeDialogReply(ctx, packet)
+				raw = nil
+			} else {
+				handled = packet.Type == protocol.TypeRelayServerTypeReply && s.handleInputReply(ctx, packet.Body) ||
+					packet.Type == protocol.TypeChatReceive && s.handleAuthChat(ctx, packet.Body)
+			}
+			if s.forwarded != nil {
+				if err := s.forwarded.send(ctx, s, false); err != nil {
+					return fmt.Errorf("refresh backend session state: %w", err)
+				}
+			}
+			if handled {
+				continue
+			}
 		}
-		if packet.Type == protocol.TypeChatReceive && s.handleAuthChat(ctx, packet.Body) {
-			continue
-		}
-		if err := writeFull(s.backend, raw); err != nil {
+		if raw == nil {
+			if err := protocol.WritePacket(s.backend, packet); err != nil {
+				return err
+			}
+		} else if err := writeFull(s.backend, raw); err != nil {
 			return err
 		}
 	}
@@ -184,8 +205,16 @@ func (s *session) backendToClient(ctx context.Context) error {
 			return err
 		}
 		s.trace("b->c", packet.Type, len(raw))
-		if s.lobbyRoomChooser && packet.Type == protocol.TypeRelayServerType {
-			continue
+		if packet.Type == protocol.TypeRelayServerType {
+			if s.bound.Load() && s.forwarded != nil {
+				if err := s.forwardBackendDialog(packet); err != nil {
+					return err
+				}
+				continue
+			}
+			if s.lobbyRoomChooser {
+				continue
+			}
 		}
 		if !s.bound.Load() && packet.Type != protocol.TypePreregister {
 			return errors.New("backend sent game data before identity binding")
@@ -274,6 +303,13 @@ func (s *session) bindRegisteredPlayer(ctx context.Context, body []byte) error {
 	}
 	if err != nil {
 		return fmt.Errorf("bind backend session identity: %w", err)
+	}
+	if s.backendClient.SupportsForwardedSession() {
+		s.updateGuidanceIdentity()
+		s.forwarded = &forwardedConnection{locale: s.locale}
+		if err := s.forwarded.send(bindCtx, s, true); err != nil {
+			return fmt.Errorf("forward initial backend session state: %w", err)
+		}
 	}
 	return nil
 }
@@ -770,6 +806,8 @@ func (s *session) beginInteractiveAuth() {
 }
 
 func (s *session) sendInteractivePrompt(message string) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	id := int32(5)
 	if s.lobbyRoomChooser {
 		if s.promptID == 0 {
@@ -778,12 +816,14 @@ func (s *session) sendInteractivePrompt(message string) {
 		s.promptID++
 		id = s.promptID
 	}
+	if s.forwarded != nil {
+		id = s.dialogs.open(true, 0)
+		s.promptID = id
+	}
 	packet, err := protocol.EncodeInputPromptWithID(id, message)
 	if err != nil {
 		return
 	}
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
 	_ = protocol.WritePacket(s.client, packet)
 }
 

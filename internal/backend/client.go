@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"cascade/internal/config"
@@ -63,6 +64,7 @@ const PlayerCatalogDigest = "456baf3198dc32b417c770903793867c55c1e63889e71c04b43
 var errCommandCatalogMismatch = errors.New("incompatible player command catalog")
 
 type Health struct {
+	ForwardedSession     string `json:"forwardedSession"`
 	BackendID            string `json:"backendId"`
 	Status               string `json:"status"`
 	PlayerCommandCatalog string `json:"playerCommandCatalog"`
@@ -101,10 +103,11 @@ type Client struct {
 	GameAddress string
 	// Transport is the resolved transport toward this backend (contract v1.2,
 	// "Proxy transport selection"): mtls or plain.
-	Transport      TransportMode
-	http           *http.Client
-	tlsConfig      *tls.Config
-	commandCatalog string
+	Transport        TransportMode
+	http             *http.Client
+	tlsConfig        *tls.Config
+	commandCatalog   string
+	forwardedSession atomic.Bool
 }
 
 func NewClient(cfg config.BackendConfig, certPath, keyPath, caPath string) (*Client, error) {
@@ -215,7 +218,25 @@ func (c *Client) Health(ctx context.Context) error {
 	if result.PlayerCommandCatalog != c.commandCatalog {
 		return errCommandCatalogMismatch
 	}
+	c.forwardedSession.Store(result.ForwardedSession == "v1")
 	return nil
+}
+
+type ForwardedState struct {
+	BackendID string    `json:"backendId"`
+	PlayerID  string    `json:"playerId"`
+	Revision  int64     `json:"revision"`
+	ExpiresAt time.Time `json:"expiresAt"`
+	Method    string    `json:"method"`
+	Locale    string    `json:"locale"`
+	ClientIP  string    `json:"clientIp,omitempty"`
+}
+
+func (c *Client) SupportsForwardedSession() bool { return c.forwardedSession.Load() }
+
+func (c *Client) UpdateForwardedSession(ctx context.Context, sessionID string, state ForwardedState) error {
+	state.BackendID = c.ID
+	return c.do(ctx, http.MethodPut, "/sessions/"+url.PathEscape(sessionID)+"/forwarded-state", state, nil, true)
 }
 
 func (c *Client) Rooms(ctx context.Context) (Snapshot, error) {
