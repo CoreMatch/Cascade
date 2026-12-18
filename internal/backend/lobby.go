@@ -1,0 +1,37 @@
+package backend
+
+import (
+	"context"
+	"net/http"
+	"net/url"
+)
+
+type LobbyListing struct {
+	Code       string `json:"code"`
+	Title      string `json:"title"`
+	Players    int    `json:"players"`
+	MaxPlayers int    `json:"maxPlayers"`
+}
+
+type LobbyStep struct {
+	Event    string         `json:"event"`
+	Prompt   int32          `json:"prompt,omitempty"`
+	Input    string         `json:"input,omitempty"`
+	Capacity string         `json:"capacity"`
+	Rooms    []LobbyListing `json:"rooms"`
+}
+
+type LobbyAction struct {
+	Action string `json:"action"`
+	Prompt int32  `json:"prompt"`
+	Text   string `json:"text"`
+	Code   string `json:"code"`
+}
+
+func (c *Client) SupportsLobbyWorkflow() bool { return c.lobbyWorkflow.Load() }
+
+func (c *Client) LobbyStep(ctx context.Context, sessionID string, step LobbyStep) (LobbyAction, error) {
+	var action LobbyAction
+	err := c.do(ctx, http.MethodPost, "/sessions/"+url.PathEscape(sessionID)+"/lobby-step", step, &action, false)
+	return action, err
+}

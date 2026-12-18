@@ -89,7 +89,7 @@ func TestHostedHandoffRequiresOneTimeTicketAndCreatorAdmission(t *testing.T) {
 		}
 		<-done
 	}
-	if listings := hosted.publicListings(ctx); len(listings) != 1 || !strings.Contains(listings[0], room.code) {
+	if listings := hosted.publicListings(ctx); len(listings) != 1 || listings[0].Code != room.code {
 		t.Fatalf("published room missing from directory: %v", listings)
 	}
 	guestPeer, guestConn := net.Pipe()

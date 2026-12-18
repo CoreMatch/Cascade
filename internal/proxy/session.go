@@ -51,6 +51,8 @@ type session struct {
 	interactiveAuthStage  authPromptStage
 	interactiveAuthValue  string
 	lobbyRoomChooser      bool
+	avalonLobby           bool
+	avalonPrompt          int32
 	roomPromptOpen        bool
 	lobbyPage             int
 	promptID              int32
@@ -307,6 +309,7 @@ func (s *session) bindRegisteredPlayer(ctx context.Context, body []byte) error {
 	if s.backendClient.SupportsForwardedSession() {
 		s.updateGuidanceIdentity()
 		s.forwarded = &forwardedConnection{locale: s.locale}
+		s.avalonLobby = s.lobbyRoomChooser && s.backendClient.SupportsLobbyWorkflow()
 		if err := s.forwarded.send(bindCtx, s, true); err != nil {
 			return fmt.Errorf("forward initial backend session state: %w", err)
 		}
@@ -486,6 +489,20 @@ func (s *session) handleAuthChat(ctx context.Context, body []byte) bool {
 	if localBuiltin && command.Name == "publish" && s.hostedEntry != nil {
 		s.publishHostedRoom(command.Arguments)
 		return true
+	}
+	if s.avalonLobby && (localBuiltin || command.Source == "avalon") {
+		switch command.Name {
+		case "rooms":
+			if strings.TrimSpace(command.Arguments) != "" {
+				s.replyCommandUsage("msg.usage.rooms")
+			} else {
+				s.beginLobbySelection(ctx)
+			}
+			return true
+		case "goto":
+			s.advanceAvalonLobby(ctx, "goto", command.Arguments)
+			return true
+		}
 	}
 	run, ok := playerCommands[command.Name]
 	if !localBuiltin || !ok {
@@ -990,9 +1007,9 @@ func (s *session) commandGoto(ctx context.Context, args []string) {
 	s.reply(i18n.T(s.locale, "msg.goto_not_found", args[0]))
 }
 
-func (s *session) jumpToRoom(host string, room backend.JumpRoom) {
+func (s *session) jumpToRoom(host string, room backend.JumpRoom) bool {
 	if !s.claimEntry() {
-		return
+		return false
 	}
 	s.roomPromptOpen = false
 	s.reply(i18n.T(s.locale, "msg.goto_ok", room.Code))
@@ -1007,6 +1024,7 @@ func (s *session) jumpToRoom(host string, room backend.JumpRoom) {
 	if err != nil && s.lobbyRoomChooser {
 		s.entryCommitted.Store(false)
 	}
+	return err == nil
 }
 
 func (s *session) claimEntry() bool {

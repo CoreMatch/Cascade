@@ -152,12 +152,14 @@ func (s *Server) selectHostedManager(ctx context.Context) (*backend.Client, bool
 	return nil, supported
 }
 
-func (s *session) createHostedRoom(ctx context.Context) bool {
+func (s *session) createHostedRoom(ctx context.Context, announce bool) bool {
 	manager, _ := s.server.selectHostedManager(ctx)
 	if manager == nil || !s.claimEntry() {
 		return false
 	}
-	s.reply(i18n.T(s.locale, "hosted.starting"))
+	if announce {
+		s.reply(i18n.T(s.locale, "hosted.starting"))
+	}
 	startupCtx, cancel := context.WithTimeout(ctx, 50*time.Second)
 	defer cancel()
 	room, err := s.reserveHostedRoom(startupCtx, manager)
@@ -170,7 +172,9 @@ func (s *session) createHostedRoom(ctx context.Context) bool {
 		go s.server.hosted.closeRoom(room)
 	}
 	s.entryCommitted.Store(false)
-	s.reply(i18n.T(s.locale, "hosted.unavailable"))
+	if announce {
+		s.reply(i18n.T(s.locale, "hosted.unavailable"))
+	}
 	return false
 }
 
@@ -335,7 +339,7 @@ func (s *session) publishHostedRoom(args string) {
 	}
 }
 
-func (h *hostedLobby) publicListings(ctx context.Context) []string {
+func (h *hostedLobby) publicListings(ctx context.Context) []backend.Room {
 	h.mu.Lock()
 	var rooms []*hostedRoom
 	for _, room := range h.rooms {
@@ -347,22 +351,23 @@ func (h *hostedLobby) publicListings(ctx context.Context) []string {
 	probe, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
 	var wg sync.WaitGroup
-	formatted := make([]string, len(rooms))
+	results := make([]backend.Room, len(rooms))
 	for i, room := range rooms {
 		wg.Go(func() {
 			if status, ok := room.joinable(probe); ok {
-				formatted[i] = fmt.Sprintf("%s  %s  %d/%d", room.code, status.Title, status.Players, status.MaxPlayers)
+				status.Code = room.code
+				results[i] = status
 			}
 		})
 	}
 	wg.Wait()
-	var listings []string
-	for _, listing := range formatted {
-		if listing != "" {
+	var listings []backend.Room
+	for _, listing := range results {
+		if listing.Code != "" {
 			listings = append(listings, listing)
 		}
 	}
-	sort.Strings(listings)
+	sort.Slice(listings, func(i, j int) bool { return listings[i].Code < listings[j].Code })
 	return listings
 }
 

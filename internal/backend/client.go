@@ -64,6 +64,7 @@ const PlayerCatalogDigest = "456baf3198dc32b417c770903793867c55c1e63889e71c04b43
 var errCommandCatalogMismatch = errors.New("incompatible player command catalog")
 
 type Health struct {
+	LobbyWorkflow        string `json:"lobbyWorkflow"`
 	ForwardedSession     string `json:"forwardedSession"`
 	BackendID            string `json:"backendId"`
 	Status               string `json:"status"`
@@ -108,6 +109,7 @@ type Client struct {
 	tlsConfig        *tls.Config
 	commandCatalog   string
 	forwardedSession atomic.Bool
+	lobbyWorkflow    atomic.Bool
 }
 
 func NewClient(cfg config.BackendConfig, certPath, keyPath, caPath string) (*Client, error) {
@@ -218,6 +220,7 @@ func (c *Client) Health(ctx context.Context) error {
 	if result.PlayerCommandCatalog != c.commandCatalog {
 		return errCommandCatalogMismatch
 	}
+	c.lobbyWorkflow.Store(result.ForwardedSession == "v1" && result.LobbyWorkflow == "v1")
 	c.forwardedSession.Store(result.ForwardedSession == "v1")
 	return nil
 }

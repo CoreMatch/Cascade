@@ -37,6 +37,10 @@ func (s *session) beginLobbySelection(ctx context.Context) {
 	}
 	s.interactiveAuthStage = authPromptIdle
 	s.interactiveAuthValue = ""
+	if s.avalonLobby {
+		s.advanceAvalonLobby(ctx, "open", "")
+		return
+	}
 	s.lobbyPage = 0
 	s.showLobbyRooms(ctx, false)
 }
@@ -55,10 +59,13 @@ func (s *session) handleLobbyReply(ctx context.Context, body []byte) {
 	if err != nil {
 		return
 	}
+	if s.avalonLobby {
+		s.advanceAvalonLobby(ctx, "input", value)
+		return
+	}
 	code := strings.TrimSpace(value)
-	hosted := s.server.hosted != nil && s.arenaAdmission == nil
-	if hosted && strings.EqualFold(code, "new") {
-		if !s.createHostedRoom(ctx) {
+	if s.server.hosted != nil && s.arenaAdmission == nil && strings.EqualFold(code, "new") {
+		if !s.createHostedRoom(ctx, true) {
 			s.showLobbyRooms(ctx, false)
 		}
 		return
@@ -70,24 +77,29 @@ func (s *session) handleLobbyReply(ctx context.Context, body []byte) {
 		s.lobbyPage++
 		s.showLobbyRooms(ctx, false)
 	default:
-		if hosted && s.joinHostedRoom(ctx, code) {
-			return
+		if !s.joinLobbyRoom(ctx, code) {
+			s.showLobbyRooms(ctx, true)
 		}
-		for _, route := range s.roomRoutes() {
-			if !lobbyRoute(route) || !strings.EqualFold(route.Code, code) {
-				continue
-			}
-			probeCtx, cancel := context.WithTimeout(ctx, time.Second)
-			eligible := route.Backend.RoomJoinEligible(probeCtx, route.Room, s.playerID, s.playerName)
-			cancel()
-			if eligible && s.routeStillAvailable(route) {
-				s.jumpToRoom(strings.TrimSpace(s.server.cfg.PublicGameHost), route)
-				return
-			}
-			break
-		}
-		s.showLobbyRooms(ctx, true)
 	}
+}
+
+func (s *session) joinLobbyRoom(ctx context.Context, code string) bool {
+	if s.server.hosted != nil && s.arenaAdmission == nil && s.joinHostedRoom(ctx, code) {
+		return true
+	}
+	for _, route := range s.roomRoutes() {
+		if !lobbyRoute(route) || !strings.EqualFold(route.Code, code) {
+			continue
+		}
+		probeCtx, cancel := context.WithTimeout(ctx, time.Second)
+		eligible := route.Backend.RoomJoinEligible(probeCtx, route.Room, s.playerID, s.playerName)
+		cancel()
+		if eligible && s.routeStillAvailable(route) {
+			return s.jumpToRoom(strings.TrimSpace(s.server.cfg.PublicGameHost), route)
+		}
+		break
+	}
+	return false
 }
 
 func lobbyRoute(route backend.JumpRoom) bool {
@@ -121,7 +133,9 @@ func (s *session) showLobbyRooms(ctx context.Context, unavailable bool) {
 	}
 	hosted := s.server.hosted != nil && s.arenaAdmission == nil
 	if hosted {
-		listings = append(listings, s.server.hosted.publicListings(ctx)...)
+		for _, room := range s.server.hosted.publicListings(ctx) {
+			listings = append(listings, fmt.Sprintf("%s  %s  %d/%d", room.Code, room.Title, room.Players, room.MaxPlayers))
+		}
 	}
 	first := s.lobbyPage * lobbyPageSize
 	if first >= len(listings) {
