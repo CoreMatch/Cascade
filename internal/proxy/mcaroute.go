@@ -122,7 +122,7 @@ func newMCARouter(cfg config.Config, directory *backend.Directory, logger *log.L
 // The query runs asynchronously: a slow MCA only delays the steering, it can
 // never block the player's lobby session.
 func (s *session) maybeRouteToMatch(ctx context.Context) {
-	if s.publicationIngress != nil {
+	if s.publicationIngress != nil || (s.movement != nil && s.movement.returnToLobby) {
 		return
 	}
 	router := s.server.mcaRouter

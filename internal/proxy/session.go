@@ -72,9 +72,14 @@ type session struct {
 func (s *session) run(ctx context.Context) {
 	sessionCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	errs := make(chan error, 2)
-	go func() { errs <- s.clientToBackend(sessionCtx) }()
-	go func() { errs <- s.backendToClient(sessionCtx) }()
+	type endedStream struct {
+		err     error
+		backend bool
+	}
+	errs := make(chan endedStream, 2)
+	go func() { errs <- endedStream{err: s.clientToBackend(sessionCtx)} }()
+	go func() { errs <- endedStream{err: s.backendToClient(sessionCtx), backend: true} }()
+	returnToLobby := false
 	if s.server.cfg.RequireChatSignIn || s.readAdmission {
 		go s.waitForBattleroom(sessionCtx)
 	}
@@ -95,11 +100,11 @@ func (s *session) run(ctx context.Context) {
 		case <-ctx.Done():
 			done = true
 		case <-hostedClosing:
+			returnToLobby = true
 			done = true
-		case err := <-errs:
-			if firstErr == nil {
-				firstErr = err
-			}
+		case stream := <-errs:
+			firstErr = stream.err
+			returnToLobby = stream.backend
 			done = true
 		case <-healthTicker.C:
 			if s.hostedEntry == nil && !s.server.directory.BackendHealthy(s.backendClient.ID) {
@@ -108,8 +113,10 @@ func (s *session) run(ctx context.Context) {
 			}
 		}
 	}
-	if s.hostedEntry != nil && s.bound.Load() && ctx.Err() == nil {
-		_ = s.writeHostedReconnect(s.server.hosted.lobbyAddress)
+	if returnToLobby && s.hostedEntry != nil && s.bound.Load() && ctx.Err() == nil {
+		returnCtx, finishReturn := context.WithTimeout(ctx, 3*time.Second)
+		s.returnFromHostedRoom(returnCtx)
+		finishReturn()
 	}
 	s.server.transfers.remove(s)
 	s.logSessionEnd(firstErr)
@@ -168,7 +175,7 @@ func (s *session) clientToBackend(ctx context.Context) error {
 			s.emitPlayerRegistered()
 			if s.server.cfg.RequireChatSignIn && !s.authenticated {
 				s.beginInteractiveAuth()
-			} else {
+			} else if s.movement == nil || !s.movement.returnToLobby {
 				s.beginLobbySelection(ctx)
 			}
 			s.maybeRouteToMatch(ctx)
@@ -1081,7 +1088,7 @@ func (s *session) jumpToRoom(ctx context.Context, host string, room backend.Jump
 		}
 		ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		defer cancel()
-		result, err := s.server.dispatchTransfer(ctx, s, transferKey{"", req.RequestID}, req, room)
+		result, err := s.server.dispatchTransfer(ctx, s, transferKey{"", req.RequestID}, req, room, false)
 		return err == nil && result.State != "failed" && result.State != "expired"
 	}
 	if !s.claimEntry() {

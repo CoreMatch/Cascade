@@ -463,6 +463,8 @@ func (s *Server) handleRoutedConnectionWithArena(ctx context.Context, clientConn
 			s.sendKick(clientConn, "This transfer is unavailable")
 			return
 		}
+		lobbyRoomChooser = movement.returnToLobby && s.cfg.LobbyRoomChooser
+
 		upstream, expectedRoom, expectedRoomCreatedAt = room.Backend, room.Code, room.CreatedAt
 		first, err = protocol.WithPreregisterQuery(first, expectedRoom)
 		if err != nil {

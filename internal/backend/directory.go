@@ -453,3 +453,23 @@ func (d *Directory) Client(id string) (*Client, bool) {
 func (d *Directory) SnapshotInterval() time.Duration {
 	return d.snapshotEvery
 }
+
+// LobbyReturn resolves the healthy default lobby independently of player
+// browsing. The destination still makes the live admission decision.
+func (d *Directory) LobbyReturn(port int) (JumpRoom, bool) {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	state := d.backends[d.defaultID]
+	cutoff := time.Now().Add(-2 * d.snapshotEvery)
+	if port <= 0 || state == nil || !state.Healthy || state.LastSnapshot.Before(cutoff) ||
+		state.Snapshot.GeneratedAt.Before(cutoff) || state.Snapshot.BackendID != d.defaultID ||
+		!state.Snapshot.ExactJumpRoomBinding || len(state.Snapshot.Rooms) != 1 {
+		return JumpRoom{}, false
+	}
+	room := state.Snapshot.Rooms[0]
+	if room.Code == "" || room.CreatedAt.IsZero() || room.InGame || room.Players >= room.MaxPlayers {
+		return JumpRoom{}, false
+	}
+	room.Members = nil
+	return JumpRoom{Room: room, Port: port, Backend: state.Client, ExactBinding: true}, true
+}

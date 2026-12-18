@@ -253,3 +253,80 @@ func TestTransferTicketRequiresOriginalEnhancedAttempt(t *testing.T) {
 		t.Fatal("original proof did not consume the ticket exactly once")
 	}
 }
+
+func TestTransferCompletionIsRecordedBeforeNotificationAndOnlyOnce(t *testing.T) {
+	book := &transfers{}
+	key := transferKey{"caller", "request"}
+	record := &transferRecord{receipt: transfer.Receipt{RequestID: "request", State: "bound"}}
+	book.records = map[transferKey]*transferRecord{key: record}
+	var calls int
+	record.onCompleted = func(result transfer.Receipt) {
+		calls++
+		current, ok := book.receipt(key)
+		if !ok || current != result || current.State != "admitted" {
+			t.Fatalf("notification before terminal receipt: %+v", current)
+		}
+	}
+	book.finish(record, "admitted", "")
+	book.finish(record, "expired", "admission_deadline")
+	book.finish(record, "failed", "destination_not_admitted")
+	if calls != 1 {
+		t.Fatalf("notified %d times", calls)
+	}
+}
+
+func TestHostedCloseReturnsThroughExactDefaultLobby(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 7*time.Second)
+	defer cancel()
+	created := time.Now().UTC()
+	control := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/v1/health":
+			_ = json.NewEncoder(w).Encode(backend.Health{BackendID: "lobby", Status: "ready", ForwardedSession: "v1", AdmissionStatus: "v1"})
+		case r.URL.Path == "/v1/rooms":
+			_ = json.NewEncoder(w).Encode(backend.Snapshot{BackendID: "lobby", GeneratedAt: time.Now(),
+				ExactJumpRoomBinding: true, Rooms: []backend.Room{{Code: "L", CreatedAt: created, MaxPlayers: 10}}})
+		case strings.HasSuffix(r.URL.Path, "join-eligibility"):
+			_, _ = io.WriteString(w, `{"eligible":true}`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(control.Close)
+	cfg := config.Config{
+		GameListenAddr: ":5123", PublicGameHost: "lobby.example", DefaultBackendID: "lobby", HealthIntervalSec: 1,
+		Backends: []config.BackendConfig{{ID: "lobby", GameAddress: "127.0.0.1:5124", ControlURL: control.URL, TrustMode: "ip"}},
+	}
+	dir, err := backend.NewDirectory(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir.Start(ctx)
+	s := &Server{cfg: cfg, directory: dir, rdb: &fakeAuthCache{uuid: "account", ok: true}}
+	waitUntil(t, 4*time.Second, func() bool { route, ok := s.normalLobbyReturn(); return ok && route.Backend.SupportsAdmissionStatus() })
+	if len(dir.JumpRooms("")) != 0 {
+		t.Fatal("fixture should have no advertised jump port")
+	}
+	peer, conn := net.Pipe()
+	defer peer.Close()
+	defer conn.Close()
+	_ = peer.SetReadDeadline(time.Now().Add(3 * time.Second))
+	source := &session{server: s, sessionID: "source", client: conn, writeMu: new(sync.Mutex), readAdmission: true,
+		backendClient: &backend.Client{ID: "hosted-child"}, playerID: "player", playerName: "Player",
+		authenticated: true, haUserUUID: "account"}
+	room := "hosted-child-room"
+	source.admittedRoom.Store(&room)
+	source.updateGuidanceIdentity()
+	done := make(chan struct{})
+	go func() { defer close(done); source.returnFromHostedRoom(ctx) }()
+	pkt, err := protocol.ReadPacket(peer)
+	if err != nil || pkt.Type != protocol.TypeReconnectTo || !strings.Contains(string(pkt.Body), "lobby.example:5123/~goto~_") {
+		t.Fatalf("closure did not produce an exact lobby transfer: %v", err)
+	}
+	<-done
+	selector := regexp.MustCompile(`~goto~_[A-Z2-7]{26}`).FindString(string(pkt.Body))
+	record := s.transfers.take(selector, 5123, nil)
+	if record == nil || !record.returnToLobby || record.target.Code != "L" || !record.target.CreatedAt.Equal(created) {
+		t.Fatalf("closure ticket did not select the current lobby: %+v", record)
+	}
+}
