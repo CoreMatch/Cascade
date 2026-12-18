@@ -284,6 +284,12 @@ func (p *Plugin) run() {
 			continue
 		}
 
+		if rec.Recipient != "" && (!p.matchesTransferRecipient(rec.Recipient) || time.Now().UnixMilli() >= rec.DeadlineMs) {
+			p.queue.pop()
+			p.dropped.Add(1)
+			continue
+		}
+
 		if _, ok := p.negotiatedFor(rec.Event); !ok {
 			p.queue.pop()
 			p.dropped.Add(1)
@@ -594,12 +600,16 @@ func (h *Hub) enqueueEvent(eventName, eventID, body string) {
 				continue
 			}
 		}
-		if dropped := p.queue.append(rec); dropped > 0 {
-			p.dropped.Add(int64(dropped))
-			h.logger.Printf("[plugin] WARN %s: queue full, dropped %d oldest event(s)", p.entry.Name, dropped)
-		}
-		p.wake()
+		p.enqueue(rec)
 	}
+}
+
+func (p *Plugin) enqueue(rec outboxRecord) {
+	if dropped := p.queue.append(rec); dropped > 0 {
+		p.dropped.Add(int64(dropped))
+		p.hub.logger.Printf("[plugin] WARN %s: queue full, dropped %d oldest event(s)", p.entry.Name, dropped)
+	}
+	p.wake()
 }
 
 // --- 运维可见性 ---

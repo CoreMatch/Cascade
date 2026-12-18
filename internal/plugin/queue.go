@@ -8,6 +8,8 @@ type outboxRecord struct {
 	Event        string
 	EnqueuedAtMs int64
 	Body         string
+	Recipient    string
+	DeadlineMs   int64
 }
 
 // queue 是单插件的内存投递队列（容量上限，满则丢最旧）。

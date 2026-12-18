@@ -127,6 +127,21 @@ func main() {
 		return http.StatusOK, []byte(`{}`)
 	})
 
+	p.Handle("transfer.completed", false, func(body []byte) (int, []byte) {
+		defer afterEvent("transfer.completed")
+		var event struct {
+			Receipt struct {
+				RequestID string `json:"requestId"`
+				State     string `json:"state"`
+			} `json:"receipt"`
+		}
+		if json.Unmarshal(body, &event) != nil || event.Receipt.RequestID == "" {
+			return http.StatusBadRequest, nil
+		}
+		log.Printf("[transfer.completed] request=%q state=%q", event.Receipt.RequestID, event.Receipt.State)
+		return http.StatusOK, []byte(`{}`)
+	})
+
 	log.Printf("route-watcher listening on %s (id=%s deny=%v hang=%dms crash-after=%d)",
 		*addr, p.ID, *deny, *hangMs, *crashAfter)
 	if err := http.ListenAndServe(*addr, p); err != nil {
