@@ -110,3 +110,38 @@ func TestHostedHandoffRequiresOneTimeTicketAndCreatorAdmission(t *testing.T) {
 		t.Fatal("closed hosted room is still available")
 	}
 }
+
+func TestHostedManagerSelectionSkipsFullDefault(t *testing.T) {
+	manager := func(id string, capacity int) config.BackendConfig {
+		t.Helper()
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/v1/health":
+				_ = json.NewEncoder(w).Encode(backend.Health{BackendID: id, Status: "ready"})
+			case "/v1/hosted-rooms":
+				_ = json.NewEncoder(w).Encode(map[string]int{"available": capacity})
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		t.Cleanup(server.Close)
+		return config.BackendConfig{ID: id, ControlURL: server.URL, GameAddress: "127.0.0.1:1234", TrustMode: "ip"}
+	}
+	dir, err := backend.NewDirectory(config.Config{
+		DefaultBackendID: "lobby", HealthIntervalSec: 1,
+		Backends: []config.BackendConfig{manager("lobby", 0), manager("second", 2)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	dir.Start(ctx)
+	waitUntil(t, 4*time.Second, func() bool {
+		return dir.BackendHealthy("lobby") && dir.BackendHealthy("second")
+	})
+	selected, supported := (&Server{directory: dir}).selectHostedManager(ctx)
+	if !supported || selected == nil || selected.ID != "second" {
+		t.Fatalf("expected the second manager with free capacity, got %v (supported=%t)", selected, supported)
+	}
+}
