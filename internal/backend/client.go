@@ -70,6 +70,7 @@ type Health struct {
 	TransferNamespaces    []string `json:"transferNamespaces"`
 	AdmissionStatus       string   `json:"admissionStatus"`
 	HostedIdentityBinding string   `json:"hostedIdentityBinding"`
+	HostedWorkflow        string   `json:"hostedWorkflow"`
 	LobbyWorkflow         string   `json:"lobbyWorkflow"`
 	ForwardedSession      string   `json:"forwardedSession"`
 	BackendID             string   `json:"backendId"`
@@ -118,6 +119,7 @@ type Client struct {
 	negotiatedCatalog     atomic.Pointer[string]
 	forwardedSession      atomic.Bool
 	hostedIdentityBinding atomic.Bool
+	hostedWorkflow        atomic.Bool
 	lobbyWorkflow         atomic.Bool
 	admissionStatus       atomic.Bool
 	tournamentTransfer    atomic.Bool
@@ -241,6 +243,7 @@ func (c *Client) Health(ctx context.Context) error {
 	c.tournamentTransfer.Store(result.ForwardedSession == "v1" && slices.Contains(result.TransferNamespaces, "tournament"))
 	c.admissionStatus.Store(result.AdmissionStatus == "v1" && result.ForwardedSession == "v1")
 	c.hostedIdentityBinding.Store(result.ForwardedSession == "v1" && result.HostedIdentityBinding == "v1")
+	c.hostedWorkflow.Store(result.ForwardedSession == "v1" && result.HostedWorkflow == "v1")
 	c.lobbyWorkflow.Store(result.ForwardedSession == "v1" && result.LobbyWorkflow == "v1")
 	c.forwardedSession.Store(result.ForwardedSession == "v1")
 	return nil

@@ -493,6 +493,25 @@ func (s *session) confirmHostedAdmission(ctx context.Context, locale string) {
 
 func (s *session) publishHostedRoom(ctx context.Context, args string) {
 	entry := s.hostedEntry
+	if entry.room.client.SupportsHostedWorkflow() {
+		if s.forwarded == nil {
+			s.reply(i18n.T(s.locale, "hosted.publish_denied"))
+			return
+		}
+		action, ok := s.requestLobbyAction(ctx, backend.LobbyStep{
+			Event: "publish", Input: args, Capacity: "unsupported", Rooms: []backend.LobbyListing{},
+		})
+		if !ok {
+			return
+		}
+		if action.Action != "publish" {
+			if action.Action == "stay" {
+				s.presentLobbyAction(action)
+			}
+			return
+		}
+		args = ""
+	}
 	h := s.server.hosted
 	h.mu.Lock()
 	allowed := strings.TrimSpace(args) == "" && entry.creator && entry.room.active && !entry.room.closed()

@@ -30,6 +30,8 @@ type LobbyAction struct {
 
 func (c *Client) SupportsLobbyWorkflow() bool { return c.lobbyWorkflow.Load() }
 
+func (c *Client) SupportsHostedWorkflow() bool { return c.hostedWorkflow.Load() }
+
 func (c *Client) LobbyStep(ctx context.Context, sessionID string, step LobbyStep) (LobbyAction, error) {
 	var action LobbyAction
 	err := c.do(ctx, http.MethodPost, "/sessions/"+url.PathEscape(sessionID)+"/lobby-step", step, &action, false)
