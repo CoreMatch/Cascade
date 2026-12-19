@@ -588,11 +588,11 @@ func (s *Server) handleRoutedConnectionWithArena(ctx context.Context, clientConn
 	var arenaServerUUID string
 	if arena != nil {
 		arenaServerUUID = arenaNativeServerUUID(s.cfg)
-		backendID := upstream.ID
+		compatible := arenaBackendCompatible(s.cfg, upstream.ID)
 		if hostedEntry != nil {
-			backendID = hostedEntry.room.manager.ID
+			compatible = s.enhancedHostedIdentity(hostedEntry.room)
 		}
-		if (arena.transfer || arenaServerUUID != "") && !arenaBackendCompatible(s.cfg, backendID) {
+		if (arena.transfer || arenaServerUUID != "") && !compatible {
 			s.sendKick(clientConn, "Enhanced room is unavailable")
 			return
 		}

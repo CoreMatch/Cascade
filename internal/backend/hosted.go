@@ -12,10 +12,11 @@ import (
 )
 
 type HostedReservation struct {
-	ID     string      `json:"id"`
-	State  string      `json:"state"`
-	Room   *HostedRoom `json:"room"`
-	Listed *bool       `json:"listed,omitempty"`
+	NativeServerUUID string      `json:"nativeServerUUID,omitempty"`
+	ID               string      `json:"id"`
+	State            string      `json:"state"`
+	Room             *HostedRoom `json:"room"`
+	Listed           *bool       `json:"listed,omitempty"`
 
 	// Competition fields (backend contract v1.11) describe a service-hosted
 	// room pinned to a fixture. Every one of them is absent for player-hosted
@@ -100,9 +101,17 @@ func (c *Client) HostedCapacity(ctx context.Context) (int, error) {
 	return capacity.Available, err
 }
 
-func (c *Client) ReserveHostedRoom(ctx context.Context, creatorID, requestID string) (HostedReservation, error) {
+func (c *Client) SupportsHostedIdentityBinding() bool {
+	return c.hostedIdentityBinding.Load()
+}
+
+func (c *Client) ReserveHostedRoom(ctx context.Context, creatorID, requestID, nativeServerUUID string) (HostedReservation, error) {
 	var reservation HostedReservation
-	err := c.do(ctx, http.MethodPost, "/hosted-rooms", map[string]any{"creatorId": creatorID, "requestId": requestID, "managedVisibility": true}, &reservation, true)
+	body := map[string]any{"creatorId": creatorID, "requestId": requestID, "managedVisibility": true}
+	if nativeServerUUID != "" {
+		body["nativeServerUUID"] = nativeServerUUID
+	}
+	err := c.do(ctx, http.MethodPost, "/hosted-rooms", body, &reservation, true)
 	return reservation, err
 }
 

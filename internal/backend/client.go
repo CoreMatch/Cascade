@@ -69,6 +69,7 @@ var errCommandCatalogMismatch = errors.New("incompatible player command catalog"
 type Health struct {
 	TransferNamespaces    []string `json:"transferNamespaces"`
 	AdmissionStatus       string   `json:"admissionStatus"`
+	HostedIdentityBinding string   `json:"hostedIdentityBinding"`
 	LobbyWorkflow         string   `json:"lobbyWorkflow"`
 	ForwardedSession      string   `json:"forwardedSession"`
 	BackendID             string   `json:"backendId"`
@@ -110,15 +111,16 @@ type Client struct {
 	GameAddress string
 	// Transport is the resolved transport toward this backend (contract v1.2,
 	// "Proxy transport selection"): mtls or plain.
-	Transport          TransportMode
-	http               *http.Client
-	tlsConfig          *tls.Config
-	commandCatalog     string
-	negotiatedCatalog  atomic.Pointer[string]
-	forwardedSession   atomic.Bool
-	lobbyWorkflow      atomic.Bool
-	admissionStatus    atomic.Bool
-	tournamentTransfer atomic.Bool
+	Transport             TransportMode
+	http                  *http.Client
+	tlsConfig             *tls.Config
+	commandCatalog        string
+	negotiatedCatalog     atomic.Pointer[string]
+	forwardedSession      atomic.Bool
+	hostedIdentityBinding atomic.Bool
+	lobbyWorkflow         atomic.Bool
+	admissionStatus       atomic.Bool
+	tournamentTransfer    atomic.Bool
 }
 
 func NewClient(cfg config.BackendConfig, certPath, keyPath, caPath string) (*Client, error) {
@@ -238,6 +240,7 @@ func (c *Client) Health(ctx context.Context) error {
 	c.negotiatedCatalog.Store(&catalog)
 	c.tournamentTransfer.Store(result.ForwardedSession == "v1" && slices.Contains(result.TransferNamespaces, "tournament"))
 	c.admissionStatus.Store(result.AdmissionStatus == "v1" && result.ForwardedSession == "v1")
+	c.hostedIdentityBinding.Store(result.ForwardedSession == "v1" && result.HostedIdentityBinding == "v1")
 	c.lobbyWorkflow.Store(result.ForwardedSession == "v1" && result.LobbyWorkflow == "v1")
 	c.forwardedSession.Store(result.ForwardedSession == "v1")
 	return nil

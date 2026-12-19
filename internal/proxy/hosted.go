@@ -35,6 +35,7 @@ type hostedLobby struct {
 type hostedRoom struct {
 	code              string
 	id                string
+	nativeServerUUID  string
 	manager           *backend.Client
 	client            *backend.Client
 	route             backend.HostedRoom
@@ -144,7 +145,7 @@ func (s *Server) selectHostedManager(ctx context.Context, enhanced bool) (*backe
 	results := make(chan result, len(managers))
 	pending := 0
 	for i, manager := range managers {
-		if enhanced && !arenaBackendCompatible(s.cfg, manager.ID) {
+		if enhanced && !manager.SupportsHostedIdentityBinding() && !arenaBackendCompatible(s.cfg, manager.ID) {
 			continue
 		}
 		control, err := url.Parse(manager.ControlURL)
@@ -221,7 +222,15 @@ func (s *session) createHostedRoom(ctx context.Context, announce bool) bool {
 }
 
 func (s *session) reserveHostedRoom(ctx context.Context, manager *backend.Client) (*hostedRoom, error) {
-	reservation, err := manager.ReserveHostedRoom(ctx, s.playerID, rand.Text())
+	var nativeServerUUID string
+	if manager.SupportsHostedIdentityBinding() {
+		observed := s.observedNativeServerUUID.Load()
+		if observed == nil {
+			return nil, errors.New("entry backend did not provide a native server UUID")
+		}
+		nativeServerUUID = *observed
+	}
+	reservation, err := manager.ReserveHostedRoom(ctx, s.playerID, rand.Text(), nativeServerUUID)
 	if err != nil || reservation.ID == "" {
 		return nil, errors.New("hosted room reservation failed")
 	}
@@ -245,7 +254,7 @@ func (s *session) reserveHostedRoom(ctx context.Context, manager *backend.Client
 			}
 		}
 	}
-	if reservation.State != "ready" || reservation.Room == nil || reservation.Room.BackendID != id || reservation.Room.CreatedAt.IsZero() {
+	if reservation.NativeServerUUID != nativeServerUUID || reservation.State != "ready" || reservation.Room == nil || reservation.Room.BackendID != id || reservation.Room.CreatedAt.IsZero() {
 		return nil, errors.New("hosted room did not become ready")
 	}
 	route := *reservation.Room
@@ -262,7 +271,7 @@ func (s *session) reserveHostedRoom(ctx context.Context, manager *backend.Client
 	_ = client.Health(probe)
 	cancel()
 	h := s.server.hosted
-	room := &hostedRoom{id: id, manager: manager, client: client, route: route, done: make(chan struct{}), managedVisibility: reservation.Listed != nil}
+	room := &hostedRoom{id: id, nativeServerUUID: nativeServerUUID, manager: manager, client: client, route: route, done: make(chan struct{}), managedVisibility: reservation.Listed != nil}
 	if s.server.invitations != nil {
 		if !room.managedVisibility || !room.client.SupportsAdmissionStatus() {
 			return nil, errors.New("Gyllir room invitations need exact Avalon admission and visibility")
@@ -378,13 +387,20 @@ func (s *Server) hostedDestination(ticket *hostedTicket) transferDestination {
 	}
 }
 
+func (s *Server) enhancedHostedIdentity(room *hostedRoom) bool {
+	if room.nativeServerUUID != "" {
+		return room.nativeServerUUID == arenaNativeServerUUID(s.cfg)
+	}
+	return arenaBackendCompatible(s.cfg, room.manager.ID)
+}
+
 func (s *Server) hostedTransferCurrent(ctx context.Context, target backend.JumpRoom, ticket *hostedTicket, enhanced bool) bool {
 	room := ticket.room
 	if !room.managedVisibility || !target.Backend.SupportsAdmissionStatus() || !target.ExactBinding ||
 		target.Backend != room.client || target.Code != room.route.RoomCode || !target.CreatedAt.Equal(room.route.CreatedAt) {
 		return false
 	}
-	if enhanced && (target.Port != s.enhancedHostedPort() || !arenaBackendCompatible(s.cfg, room.manager.ID)) {
+	if enhanced && (target.Port != s.enhancedHostedPort() || !s.enhancedHostedIdentity(room)) {
 		return false
 	}
 	state := "active"
@@ -504,7 +520,7 @@ func (s *session) publishHostedRoom(ctx context.Context, args string) {
 func (s *session) hostedListings(ctx context.Context) []backend.Room {
 	return s.server.hosted.publicListingsFiltered(ctx, func(room *hostedRoom) bool {
 		return s.arenaAdmission == nil || (room.managedVisibility && room.client.SupportsAdmissionStatus() &&
-			arenaBackendCompatible(s.server.cfg, room.manager.ID))
+			s.server.enhancedHostedIdentity(room))
 	})
 }
 
@@ -547,7 +563,7 @@ func (r *hostedRoom) checkReservation(ctx context.Context, state string, require
 		return !r.closed()
 	}
 	reservation, err := r.manager.HostedReservation(ctx, r.id)
-	return err == nil && !r.closed() && reservation.ID == r.id && reservation.State == state &&
+	return err == nil && !r.closed() && reservation.ID == r.id && reservation.State == state && reservation.NativeServerUUID == r.nativeServerUUID &&
 		reservation.Room != nil && reservation.Room.BackendID == r.route.BackendID &&
 		reservation.Room.RoomCode == r.route.RoomCode && reservation.Room.CreatedAt.Equal(r.route.CreatedAt) &&
 		reservation.Room.GameAddress == r.route.GameAddress && reservation.Room.ControlURL == r.route.ControlURL &&

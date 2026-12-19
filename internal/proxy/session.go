@@ -25,46 +25,47 @@ import (
 )
 
 type session struct {
-	server                *Server
-	client                net.Conn
-	backend               net.Conn
-	backendClient         *backend.Client
-	sessionID             string
-	writeMu               *sync.Mutex
-	playerID              string
-	playerName            string
-	haUserUUID            string
-	authenticated         bool
-	locale                string
-	chatMessages          []time.Time
-	expectedRoom          string
-	expectedRoomCreatedAt time.Time
-	publicationIngress    *publicationIngress
-	hostedEntry           *hostedTicket
-	arenaAdmission        *arenaAdmission
-	nativePlayerID        string
-	arenaServerUUID       string
-	arenaUUIDVerified     atomic.Bool
-	arenaVerified         atomic.Bool
-	bound                 atomic.Bool
-	guidanceIdentity      atomic.Pointer[guidanceIdentity]
-	forwarded             *forwardedConnection
-	admittedRoom          atomic.Pointer[string]
-	readAdmission         bool
-	lobbyReady            atomic.Pointer[lobbyArrival]
-	interactiveAuthStage  authPromptStage
-	interactiveAuthValue  string
-	lobbyRoomChooser      bool
-	initialLobby          bool
-	avalonLobby           bool
-	avalonPrompt          int32
-	roomPromptOpen        bool
-	lobbyPage             int
-	promptID              int32
-	dialogs               dialogState
-	entryCommitted        atomic.Bool
-	ended                 atomic.Bool
-	movement              *transferRecord
+	server                   *Server
+	client                   net.Conn
+	backend                  net.Conn
+	backendClient            *backend.Client
+	sessionID                string
+	writeMu                  *sync.Mutex
+	playerID                 string
+	playerName               string
+	haUserUUID               string
+	authenticated            bool
+	locale                   string
+	chatMessages             []time.Time
+	expectedRoom             string
+	expectedRoomCreatedAt    time.Time
+	publicationIngress       *publicationIngress
+	hostedEntry              *hostedTicket
+	arenaAdmission           *arenaAdmission
+	nativePlayerID           string
+	arenaServerUUID          string
+	nativeServerUUIDVerified atomic.Bool
+	observedNativeServerUUID atomic.Pointer[string]
+	arenaVerified            atomic.Bool
+	bound                    atomic.Bool
+	guidanceIdentity         atomic.Pointer[guidanceIdentity]
+	forwarded                *forwardedConnection
+	admittedRoom             atomic.Pointer[string]
+	readAdmission            bool
+	lobbyReady               atomic.Pointer[lobbyArrival]
+	interactiveAuthStage     authPromptStage
+	interactiveAuthValue     string
+	lobbyRoomChooser         bool
+	initialLobby             bool
+	avalonLobby              bool
+	avalonPrompt             int32
+	roomPromptOpen           bool
+	lobbyPage                int
+	promptID                 int32
+	dialogs                  dialogState
+	entryCommitted           atomic.Bool
+	ended                    atomic.Bool
+	movement                 *transferRecord
 }
 
 func (s *session) run(ctx context.Context) {
@@ -145,8 +146,8 @@ func (s *session) clientToBackend(ctx context.Context) error {
 			if s.bound.Load() {
 				return errors.New("duplicate player registration packet")
 			}
-			if s.arenaServerUUID != "" && !s.arenaUUIDVerified.Load() {
-				return errors.New("Enhanced registration arrived before server UUID verification")
+			if s.expectedNativeServerUUID() != "" && !s.nativeServerUUIDVerified.Load() {
+				return errors.New("registration arrived before backend server UUID verification")
 			}
 			projected, err := s.projectArmorialRegistration(packet)
 			if err != nil {
@@ -241,13 +242,22 @@ func (s *session) backendToClient(ctx context.Context) error {
 		if !s.bound.Load() && packet.Type != protocol.TypePreregister {
 			return errors.New("backend sent game data before identity binding")
 		}
-		if s.arenaServerUUID != "" && packet.Type == protocol.TypePreregister {
+		if packet.Type == protocol.TypePreregister {
 			actual, err := protocol.DecodePreregisterServerUUID(packet.Body)
-			if err != nil || actual != s.arenaServerUUID {
-				s.kick("Enhanced room is unavailable")
-				return errors.New("Enhanced backend server UUID mismatch")
+			if expected := s.expectedNativeServerUUID(); expected != "" {
+				if err != nil || actual != expected {
+					if s.arenaServerUUID != "" {
+						s.kick("Enhanced room is unavailable")
+					} else {
+						s.kick("Hosted room is unavailable")
+					}
+					return errors.New("backend server UUID mismatch")
+				}
+				s.nativeServerUUIDVerified.Store(true)
 			}
-			s.arenaUUIDVerified.Store(true)
+			if err == nil && actual != "" {
+				s.observedNativeServerUUID.CompareAndSwap(nil, &actual)
+			}
 		}
 		s.writeMu.Lock()
 		err = writeFull(s.client, raw)
@@ -256,6 +266,13 @@ func (s *session) backendToClient(ctx context.Context) error {
 			return err
 		}
 	}
+}
+
+func (s *session) expectedNativeServerUUID() string {
+	if s.hostedEntry != nil && s.hostedEntry.room.nativeServerUUID != "" {
+		return s.hostedEntry.room.nativeServerUUID
+	}
+	return s.arenaServerUUID
 }
 
 // trace 是临时 E2E 诊断: CASCADE_TRACE=1 时逐包记录方向/类型/长度.

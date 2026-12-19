@@ -124,14 +124,16 @@ func TestArenaReturnPinsCurrentLobbyAfterWithdrawal(t *testing.T) {
 	}
 }
 
-func TestEnhancedChecksNativeServerUUIDBeforeForwardingPreregistration(t *testing.T) {
+func TestChecksNativeServerUUIDBeforeForwardingPreregistration(t *testing.T) {
 	for _, tc := range []struct {
 		name, expected, actual string
-		wantKick               bool
+		wantKick, hosted       bool
 	}{
 		{name: "compatible", expected: "verified-server", actual: "verified-server"},
 		{name: "backend drift", expected: "verified-server", actual: "different-server", wantKick: true},
 		{name: "stock", actual: "different-server"},
+		{name: "stock hosted", expected: "entry-server", actual: "entry-server", hosted: true},
+		{name: "stock hosted drift", expected: "entry-server", actual: "manager-server", hosted: true, wantKick: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			player, downstream := net.Pipe()
@@ -145,6 +147,10 @@ func TestEnhancedChecksNativeServerUUIDBeforeForwardingPreregistration(t *testin
 				_ = conn.SetDeadline(deadline)
 			}
 			sess := &session{server: &Server{}, client: downstream, backend: upstream, writeMu: new(sync.Mutex), arenaServerUUID: tc.expected}
+			if tc.hosted {
+				sess.arenaServerUUID = ""
+				sess.hostedEntry = &hostedTicket{room: &hostedRoom{nativeServerUUID: tc.expected}}
+			}
 			done := make(chan error, 1)
 			go func() { done <- sess.backendToClient(t.Context()) }()
 			w := protocol.NewWriter()
@@ -168,8 +174,12 @@ func TestEnhancedChecksNativeServerUUIDBeforeForwardingPreregistration(t *testin
 			if tc.wantKick {
 				want = protocol.TypeKick
 			}
-			if err != nil || packet.Type != want || sess.arenaUUIDVerified.Load() != (tc.expected != "" && !tc.wantKick) {
-				t.Fatalf("got packet type %d, UUID verified %t, error %v", packet.Type, sess.arenaUUIDVerified.Load(), err)
+			if err != nil || packet.Type != want || sess.nativeServerUUIDVerified.Load() != (tc.expected != "" && !tc.wantKick) {
+				t.Fatalf("got packet type %d, UUID verified %t, error %v", packet.Type, sess.nativeServerUUIDVerified.Load(), err)
+			}
+			observed := sess.observedNativeServerUUID.Load()
+			if (!tc.wantKick && (observed == nil || *observed != tc.actual)) || (tc.wantKick && observed != nil) {
+				t.Fatal("session recorded an incorrect backend UUID")
 			}
 			_ = game.Close()
 			<-done
