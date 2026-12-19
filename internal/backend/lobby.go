@@ -30,6 +30,10 @@ type LobbyAction struct {
 
 func (c *Client) SupportsLobbyWorkflow() bool { return c.lobbyWorkflow.Load() }
 
+// SupportsPlayerNavigation reports that the backend can resolve the player's
+// navigation commands even when attached to an admitted room.
+func (c *Client) SupportsPlayerNavigation() bool { return c.playerNavigation.Load() }
+
 func (c *Client) SupportsHostedWorkflow() bool { return c.hostedWorkflow.Load() }
 
 func (c *Client) LobbyStep(ctx context.Context, sessionID string, step LobbyStep) (LobbyAction, error) {

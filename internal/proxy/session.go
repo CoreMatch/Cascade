@@ -569,6 +569,16 @@ func (s *session) handleAuthChat(ctx context.Context, body []byte) bool {
 			return true
 		}
 	}
+	if !s.avalonLobby && s.ownsPlayerNavigation() && (localBuiltin || command.Source == "avalon") {
+		if command.Name == "rooms" || command.Name == "goto" {
+			event := "goto"
+			if command.Name == "rooms" {
+				event = "open"
+			}
+			s.advanceAvalonNavigation(ctx, event, command.Arguments)
+			return true
+		}
+	}
 	run, ok := playerCommands[command.Name]
 	if !localBuiltin || !ok {
 		roomCode := ""

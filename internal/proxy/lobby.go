@@ -17,7 +17,7 @@ const lobbyPageSize = 4
 
 func (s *session) handleInputReply(ctx context.Context, body []byte) bool {
 	id, err := protocol.InputPromptReplyID(body)
-	if !s.lobbyRoomChooser && s.interactiveAuthStage == authPromptIdle {
+	if !s.lobbyRoomChooser && s.interactiveAuthStage == authPromptIdle && !s.roomPromptOpen {
 		return err == nil && id >= 5 && id <= s.promptID
 	}
 	if err != nil || s.promptID == 0 || id != s.promptID {
@@ -61,6 +61,10 @@ func (s *session) handleLobbyReply(ctx context.Context, body []byte) {
 	}
 	if s.avalonLobby {
 		s.advanceAvalonLobby(ctx, "input", value)
+		return
+	}
+	if s.ownsPlayerNavigation() {
+		s.advanceAvalonNavigation(ctx, "input", value)
 		return
 	}
 	code := strings.TrimSpace(value)

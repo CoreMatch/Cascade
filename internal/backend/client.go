@@ -73,6 +73,7 @@ type Health struct {
 	HostedTunnel          string   `json:"hostedTunnel"`
 	HostedWorkflow        string   `json:"hostedWorkflow"`
 	LobbyWorkflow         string   `json:"lobbyWorkflow"`
+	PlayerNavigation      string   `json:"playerNavigation"`
 	ForwardedSession      string   `json:"forwardedSession"`
 	BackendID             string   `json:"backendId"`
 	Status                string   `json:"status"`
@@ -124,6 +125,7 @@ type Client struct {
 	hostedIdentityBinding atomic.Bool
 	hostedWorkflow        atomic.Bool
 	lobbyWorkflow         atomic.Bool
+	playerNavigation      atomic.Bool
 	admissionStatus       atomic.Bool
 	tournamentTransfer    atomic.Bool
 }
@@ -252,6 +254,7 @@ func (c *Client) Health(ctx context.Context) error {
 	c.hostedTunnel.Store(c.Transport == TransportMTLS && result.HostedTunnel == "v1")
 	c.hostedWorkflow.Store(result.ForwardedSession == "v1" && result.HostedWorkflow == "v1")
 	c.lobbyWorkflow.Store(result.ForwardedSession == "v1" && result.LobbyWorkflow == "v1")
+	c.playerNavigation.Store(result.ForwardedSession == "v1" && result.PlayerNavigation == "v1")
 	c.forwardedSession.Store(result.ForwardedSession == "v1")
 	return nil
 }
