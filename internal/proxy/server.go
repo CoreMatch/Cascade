@@ -455,7 +455,7 @@ func (s *Server) handleRoutedConnectionWithArena(ctx context.Context, clientConn
 			movement = s.transfers.take(info.Query, port.Port, arena)
 		}
 		if movement == nil {
-			s.sendKick(clientConn, "This transfer is unavailable")
+			s.sendKick(clientConn, s.transferFailureMessage(arena != nil))
 			return
 		}
 		defer func() { s.transfers.finish(movement, "failed", "destination_not_admitted") }()
@@ -473,7 +473,7 @@ func (s *Server) handleRoutedConnectionWithArena(ctx context.Context, clientConn
 			current = (forcedBackendID == "" || forcedBackendID == room.Backend.ID) && s.transferRouteCurrent(room)
 		}
 		if !current {
-			s.sendKick(clientConn, "This transfer is unavailable")
+			s.sendKick(clientConn, s.transferFailureMessage(arena != nil))
 			return
 		}
 		lobbyRoomChooser = movement.returnToLobby && s.cfg.LobbyRoomChooser
@@ -603,7 +603,11 @@ func (s *Server) handleRoutedConnectionWithArena(ctx context.Context, clientConn
 	}
 	backendConn, err := upstream.DialGame(ctx)
 	if err != nil {
-		s.sendKick(clientConn, "Backend unavailable")
+		if movement != nil {
+			s.sendKick(clientConn, s.transferFailureMessage(arena != nil))
+		} else {
+			s.sendKick(clientConn, "Backend unavailable")
+		}
 		return
 	}
 	defer backendConn.Close()

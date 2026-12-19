@@ -27,6 +27,48 @@ import (
 	"cascade/internal/transfer"
 )
 
+func TestTransferDenialOffersModeSpecificLobbyRecovery(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		arena    *arenaAdmission
+		guidance string
+	}{
+		{name: "native", guidance: "Reconnect to the lobby at lobby.example:5123."},
+		{name: "enhanced", arena: &arenaAdmission{}, guidance: "Select the lobby again from the online list."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client, proxy := net.Pipe()
+			defer client.Close()
+			defer proxy.Close()
+			backend, target := net.Pipe()
+			defer backend.Close()
+			defer target.Close()
+			for _, conn := range []net.Conn{client, proxy, backend, target} {
+				_ = conn.SetDeadline(time.Now().Add(time.Second))
+			}
+			server := &Server{cfg: config.Config{PublicGameHost: "lobby.example", GameListenAddr: ":5123"}}
+			movement := &transferRecord{receipt: transfer.Receipt{State: "bound"}}
+			sess := &session{server: server, client: proxy, backend: backend, writeMu: new(sync.Mutex), movement: movement, arenaAdmission: tc.arena}
+			sess.bound.Store(true)
+			done := make(chan error, 1)
+			go func() { done <- sess.backendToClient(t.Context()) }()
+			if err := protocol.WritePacket(target, protocol.EncodeKick("Destination denied admission")); err != nil {
+				t.Fatal(err)
+			}
+			kick, err := protocol.ReadPacket(client)
+			if err != nil || kick.Type != protocol.TypeKick || !strings.Contains(string(kick.Body), tc.guidance) {
+				t.Fatalf("expected lobby recovery guidance over the active mode, got %v, %v", kick, err)
+			}
+			if err := <-done; err == nil || movement.receipt.State != "failed" || movement.receipt.Reason != "destination_not_admitted" {
+				t.Fatalf("expected terminal failure, got %+v, %v", movement.receipt, err)
+			}
+			if server.transfers.finish(movement, "admitted", "") {
+				t.Fatal("obsolete target admission changed the failed transfer")
+			}
+		})
+	}
+}
+
 func TestTransferReconnectAndReceipt(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()

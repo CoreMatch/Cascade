@@ -417,6 +417,20 @@ func (s *Server) transferRouteCurrent(expected backend.JumpRoom) bool {
 	return ok && routeKey(expected) == routeKey(lobby)
 }
 
+// transferFailureMessage sends players back through their original mode.
+func (s *Server) transferFailureMessage(enhanced bool) string {
+	const reason = "The selected room is unavailable."
+	if enhanced {
+		return reason + " Select the lobby again from the online list."
+	}
+	host := strings.TrimSpace(s.cfg.PublicGameHost)
+	_, port, err := net.SplitHostPort(s.cfg.GameListenAddr)
+	if err == nil && host != "" {
+		return reason + " Reconnect to the lobby at " + net.JoinHostPort(host, port) + "."
+	}
+	return reason
+}
+
 func (s *Server) normalLobbyReturn() (backend.JumpRoom, bool) {
 	_, portText, err := net.SplitHostPort(s.cfg.GameListenAddr)
 	port, portErr := strconv.Atoi(portText)

@@ -112,7 +112,8 @@ func (s *session) run(ctx context.Context) {
 			}
 		}
 	}
-	if returnToLobby && s.hostedEntry != nil && s.bound.Load() && ctx.Err() == nil {
+	if returnToLobby && s.hostedEntry != nil && s.bound.Load() && ctx.Err() == nil &&
+		(s.movement == nil || s.admittedRoom.Load() != nil) {
 		returnCtx, finishReturn := context.WithTimeout(ctx, 3*time.Second)
 		s.returnFromHostedRoom(returnCtx)
 		finishReturn()
@@ -156,7 +157,11 @@ func (s *session) clientToBackend(ctx context.Context) error {
 			}
 			if err := s.bindRegisteredPlayer(ctx, projected.Body); err != nil {
 				s.logBindFailure(err)
-				s.kick("Player identity could not be verified")
+				if s.movement != nil {
+					s.kick(s.server.transferFailureMessage(s.arenaAdmission != nil))
+				} else {
+					s.kick("Player identity could not be verified")
+				}
 				return err
 			}
 			// A backend may answer as soon as a successful registration is
@@ -239,6 +244,11 @@ func (s *session) backendToClient(ctx context.Context) error {
 				continue
 			}
 		}
+		if packet.Type == protocol.TypeKick && s.movement != nil &&
+			s.server.transfers.finish(s.movement, "failed", "destination_not_admitted") {
+			s.kick(s.server.transferFailureMessage(s.arenaAdmission != nil))
+			return errors.New("destination disconnected the transferring player before admission")
+		}
 		if !s.bound.Load() && packet.Type != protocol.TypePreregister {
 			return errors.New("backend sent game data before identity binding")
 		}
@@ -246,7 +256,9 @@ func (s *session) backendToClient(ctx context.Context) error {
 			actual, err := protocol.DecodePreregisterServerUUID(packet.Body)
 			if expected := s.expectedNativeServerUUID(); expected != "" {
 				if err != nil || actual != expected {
-					if s.arenaServerUUID != "" {
+					if s.movement != nil {
+						s.kick(s.server.transferFailureMessage(s.arenaAdmission != nil))
+					} else if s.arenaServerUUID != "" {
 						s.kick("Enhanced room is unavailable")
 					} else {
 						s.kick("Hosted room is unavailable")
@@ -642,7 +654,11 @@ func (s *session) waitForBattleroom(ctx context.Context) {
 			}
 			if s.readAdmission && s.admittedRoom.Load() == nil {
 				if done, failed := s.readBattleroomAdmission(ctx); failed {
-					s.kick("The selected room is unavailable")
+					if s.movement != nil {
+						s.kick(s.server.transferFailureMessage(s.arenaAdmission != nil))
+					} else {
+						s.kick("The selected room is unavailable")
+					}
 					_ = s.backend.Close()
 					return
 				} else if !done {
