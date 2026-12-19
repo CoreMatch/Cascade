@@ -132,3 +132,43 @@ func TestAdmittedAvalonOwnsNavigationCommands(t *testing.T) {
 		t.Fatalf("Avalon did not receive the prompt reply: %+v", step)
 	}
 }
+
+func TestNavigationReturnsToDesignatedLobbyWithoutJumpPort(t *testing.T) {
+	created := time.Now().UTC().Truncate(time.Second)
+	lobbyRooms := `[{"code":"GW01","title":"Lobby","players":1,"maxPlayers":8,"createdAt":"` + created.Format(time.RFC3339Nano) + `"}]`
+	control, game, _ := startJumpBackendWithBinding(t, "default", lobbyRooms, true)
+	targetControl, targetGame, _ := startJumpBackendWithBinding(t, "target", `[{"code":"GD02","title":"Room","maxPlayers":8}]`, true)
+	cfg := config.Config{
+		GameListenAddr: "127.0.0.1:5123", PublicGameHost: "cascade.example",
+		DefaultBackendID: "default", HealthIntervalSec: 1, RoomSnapshotIntervalSec: 1,
+		Backends: []config.BackendConfig{
+			{ID: "default", ControlURL: control, GameAddress: game, TrustMode: "open"},
+			{ID: "target", ControlURL: targetControl, GameAddress: targetGame, TrustMode: "open", JumpPort: 5124},
+		},
+	}
+	directory, err := backend.NewDirectory(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	directory.Start(t.Context())
+	server := &Server{cfg: cfg, directory: directory}
+	until := time.Now().Add(3 * time.Second)
+	for {
+		if _, ok := server.normalLobbyReturn(); ok {
+			break
+		}
+		if time.Now().After(until) {
+			t.Fatal("default lobby did not appear in the directory")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	target, ok := directory.Client("target")
+	if !ok {
+		t.Fatal("target backend missing")
+	}
+	source := &session{server: server, backendClient: target}
+	routes := source.navigationRoutes()
+	if len(routes) != 1 || routes[0].Code != "GW01" || routes[0].Port != 5123 || routes[0].Backend.ID != "default" {
+		t.Fatalf("navigation routes = %+v, want the designated lobby on Cascade ingress", routes)
+	}
+}

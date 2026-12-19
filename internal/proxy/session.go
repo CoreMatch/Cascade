@@ -1163,6 +1163,10 @@ func (s *session) commandGoto(ctx context.Context, args []string) {
 }
 
 func (s *session) jumpToRoom(ctx context.Context, host string, room backend.JumpRoom) bool {
+	return s.jumpToRoomWithReturn(ctx, host, room, false)
+}
+
+func (s *session) jumpToRoomWithReturn(ctx context.Context, host string, room backend.JumpRoom, returnToLobby bool) bool {
 	if room.ExactBinding && room.Backend.SupportsAdmissionStatus() && s.readAdmission &&
 		(s.server.cfg.RequireChatSignIn || s.guidanceIdentity.Load() != nil) {
 		req := transfer.Request{
@@ -1171,7 +1175,8 @@ func (s *session) jumpToRoom(ctx context.Context, host string, room backend.Jump
 		}
 		ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		defer cancel()
-		result, err := s.server.dispatchTransfer(ctx, s, transferKey{"", req.RequestID}, req, transferDestination{JumpRoom: room})
+		destination := transferDestination{JumpRoom: room, returnToLobby: returnToLobby}
+		result, err := s.server.dispatchTransfer(ctx, s, transferKey{"", req.RequestID}, req, destination)
 		return err == nil && result.State != "failed" && result.State != "expired"
 	}
 	if !s.claimEntry() {

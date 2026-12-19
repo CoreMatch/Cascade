@@ -2,6 +2,9 @@ package proxy
 
 import (
 	"context"
+	"strings"
+	"sync"
+	"time"
 
 	"cascade/internal/backend"
 )
@@ -23,7 +26,7 @@ func (s *session) advanceAvalonNavigation(ctx context.Context, event, input stri
 	}
 	switch action.Action {
 	case "join":
-		if !s.joinLobbyRoom(ctx, action.Code) {
+		if !s.joinNavigationRoom(ctx, action.Code) {
 			s.retryAvalonNavigation(ctx)
 		}
 	case "prompt", "stay":
@@ -49,7 +52,7 @@ func (s *session) avalonNavigationStep(ctx context.Context, event, input string)
 	if event == "goto" {
 		return step
 	}
-	for _, entry := range s.availableRooms(ctx) {
+	for _, entry := range s.navigationRooms(ctx) {
 		if len(step.Rooms) >= 256 {
 			break
 		}
@@ -65,4 +68,67 @@ func (s *session) avalonNavigationStep(ctx context.Context, event, input string)
 		})
 	}
 	return step
+}
+
+// navigationRoutes adds the designated lobby to a target room's directory.
+// The lobby does not need its own public jump port: Cascade's main ingress is
+// the return route, and admission still happens at the lobby Avalon.
+func (s *session) navigationRoutes() []backend.JumpRoom {
+	routes := s.roomRoutes()
+	if s.backendClient.ID == s.server.cfg.DefaultBackendID {
+		return routes
+	}
+	lobby, ok := s.server.normalLobbyReturn()
+	if !ok {
+		return routes
+	}
+	for i := range routes {
+		if routes[i].Backend == lobby.Backend {
+			routes[i] = lobby
+			return routes
+		}
+	}
+	return append(routes, lobby)
+}
+
+func (s *session) navigationRooms(ctx context.Context) []backend.JumpRoom {
+	routes := s.navigationRoutes()
+	if len(routes) == 0 {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	eligible := make([]bool, len(routes))
+	var probes sync.WaitGroup
+	for i, route := range routes {
+		probes.Go(func() {
+			eligible[i] = route.Backend.RoomJoinEligible(ctx, route.Room, s.playerID, s.playerName)
+		})
+	}
+	probes.Wait()
+	available := make([]backend.JumpRoom, 0, len(routes))
+	for i, route := range routes {
+		if eligible[i] {
+			available = append(available, route)
+		}
+	}
+	return available
+}
+
+func (s *session) joinNavigationRoom(ctx context.Context, code string) bool {
+	code = strings.TrimSpace(code)
+	for _, room := range s.navigationRoutes() {
+		if !lobbyRoute(room) || !strings.EqualFold(room.Code, code) {
+			continue
+		}
+		probeCtx, cancel := context.WithTimeout(ctx, time.Second)
+		eligible := room.Backend.RoomJoinEligible(probeCtx, room.Room, s.playerID, s.playerName)
+		cancel()
+		if !eligible || !s.server.transferRouteCurrent(room) {
+			return false
+		}
+		return s.jumpToRoomWithReturn(ctx, strings.TrimSpace(s.server.cfg.PublicGameHost), room,
+			s.backendClient.ID != s.server.cfg.DefaultBackendID && room.Backend.ID == s.server.cfg.DefaultBackendID)
+	}
+	return false
 }
