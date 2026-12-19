@@ -59,7 +59,7 @@ func (s *session) handleLobbyReply(ctx context.Context, body []byte) {
 	if err != nil {
 		return
 	}
-	if s.ownsPlayerNavigation() && s.admittedRoom.Load() != nil && !s.inDesignatedLobbyWorkflow() {
+	if s.ownsRoomNavigation() {
 		s.advanceAvalonNavigation(ctx, "input", value)
 		return
 	}

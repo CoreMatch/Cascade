@@ -563,7 +563,7 @@ func (s *session) handleAuthChat(ctx context.Context, body []byte) bool {
 		s.publishHostedRoom(ctx, command.Arguments)
 		return true
 	}
-	if s.ownsPlayerNavigation() && s.admittedRoom.Load() != nil && !s.inDesignatedLobbyWorkflow() &&
+	if s.ownsRoomNavigation() &&
 		(localBuiltin || command.Source == "avalon") &&
 		(command.Name == "rooms" || command.Name == "goto") {
 		event := "goto"

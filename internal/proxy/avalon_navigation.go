@@ -16,6 +16,15 @@ func (s *session) ownsPlayerNavigation() bool {
 	return s.forwarded != nil && s.backendClient != nil && s.backendClient.SupportsPlayerNavigation()
 }
 
+// ownsRoomNavigation is true for a bound room target before Cascade's
+// asynchronous admission poll catches up. The room Avalon performs the
+// authoritative admission check, and a denial never falls through to the
+// legacy proxy handler.
+func (s *session) ownsRoomNavigation() bool {
+	return s.ownsPlayerNavigation() && !s.inDesignatedLobbyWorkflow() &&
+		(s.admittedRoom.Load() != nil || s.expectedRoom != "")
+}
+
 // inDesignatedLobbyWorkflow distinguishes the resident lobby room from a
 // room hosted by that same backend. The former keeps creation and browsing;
 // the latter uses navigation without taking over their prompts.
