@@ -131,8 +131,7 @@ func (h *hostedLobby) useTicket(key string) *hostedTicket {
 	return nil
 }
 
-// selectHostedManager only considers managers whose child loopback addresses
-// are reachable from Cascade. A remote manager needs a registered child route.
+// selectHostedManager uses direct loopback routes or a pinned manager tunnel.
 func (s *Server) selectHostedManager(ctx context.Context, enhanced bool) (*backend.Client, bool) {
 	probe, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
@@ -148,8 +147,7 @@ func (s *Server) selectHostedManager(ctx context.Context, enhanced bool) (*backe
 		if enhanced && !manager.SupportsHostedIdentityBinding() && !arenaBackendCompatible(s.cfg, manager.ID) {
 			continue
 		}
-		control, err := url.Parse(manager.ControlURL)
-		if err != nil || !loopbackEndpoint(control.Host) || !loopbackEndpoint(manager.GameAddress) {
+		if !manager.SupportsHostedTunnel() && !localHostedManager(manager) {
 			continue
 		}
 		pending++
@@ -258,18 +256,22 @@ func (s *session) reserveHostedRoom(ctx context.Context, manager *backend.Client
 		return nil, errors.New("hosted room did not become ready")
 	}
 	route := *reservation.Room
-	control, err := url.Parse(route.ControlURL)
-	if err != nil || control.Scheme != "http" || control.User != nil || control.Path != "" || control.RawQuery != "" || control.Fragment != "" || !loopbackEndpoint(control.Host) || !loopbackEndpoint(route.GameAddress) {
-		return nil, errors.New("invalid hosted room endpoints")
-	}
-	client, err := backend.NewHostedClient(route, s.server.cfg.CommandCutover)
+	client, err := s.server.hostedClient(manager, route)
 	if err != nil {
 		return nil, err
 	}
-	// Older children may not advertise optional state capabilities.
 	probe, cancel := context.WithTimeout(ctx, time.Second)
-	_ = client.Health(probe)
+	err = client.Health(probe)
 	cancel()
+	// A tunneled route needs a reachable child and independent admission evidence.
+	if client.Transport == backend.TransportMTLS {
+		if err != nil {
+			return nil, err
+		}
+		if reservation.Listed == nil || !client.SupportsAdmissionStatus() {
+			return nil, errors.New("hosted manager tunnel requires exact admission and visibility")
+		}
+	}
 	h := s.server.hosted
 	room := &hostedRoom{id: id, nativeServerUUID: nativeServerUUID, manager: manager, client: client, route: route, done: make(chan struct{}), managedVisibility: reservation.Listed != nil}
 	if s.server.invitations != nil {
@@ -307,6 +309,23 @@ func (s *session) reserveHostedRoom(ctx context.Context, manager *backend.Client
 		}
 	}
 	return nil, errors.New("could not allocate a hosted room code")
+}
+
+func localHostedManager(manager *backend.Client) bool {
+	control, err := url.Parse(manager.ControlURL)
+	return err == nil && loopbackEndpoint(control.Host) && loopbackEndpoint(manager.GameAddress)
+}
+
+func (s *Server) hostedClient(manager *backend.Client, route backend.HostedRoom) (*backend.Client, error) {
+	if manager.SupportsHostedTunnel() {
+		return manager.NewTunneledHostedClient(route, s.cfg.CommandCutover)
+	}
+	control, err := url.Parse(route.ControlURL)
+	if !localHostedManager(manager) || err != nil || control.Scheme != "http" || control.User != nil || control.Path != "" ||
+		control.RawQuery != "" || control.Fragment != "" || !loopbackEndpoint(control.Host) || !loopbackEndpoint(route.GameAddress) {
+		return nil, errors.New("invalid hosted room endpoints")
+	}
+	return backend.NewHostedClient(route, s.cfg.CommandCutover)
 }
 
 func loopbackEndpoint(address string) bool {

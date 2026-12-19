@@ -70,6 +70,7 @@ type Health struct {
 	TransferNamespaces    []string `json:"transferNamespaces"`
 	AdmissionStatus       string   `json:"admissionStatus"`
 	HostedIdentityBinding string   `json:"hostedIdentityBinding"`
+	HostedTunnel          string   `json:"hostedTunnel"`
 	HostedWorkflow        string   `json:"hostedWorkflow"`
 	LobbyWorkflow         string   `json:"lobbyWorkflow"`
 	ForwardedSession      string   `json:"forwardedSession"`
@@ -115,6 +116,8 @@ type Client struct {
 	Transport             TransportMode
 	http                  *http.Client
 	tlsConfig             *tls.Config
+	hostedGameDial        func(context.Context) (net.Conn, error)
+	hostedTunnel          atomic.Bool
 	commandCatalog        string
 	negotiatedCatalog     atomic.Pointer[string]
 	forwardedSession      atomic.Bool
@@ -208,6 +211,9 @@ func makeTLSConfig(certPath, keyPath, caPath string) (*tls.Config, error) {
 }
 
 func (c *Client) DialGame(ctx context.Context) (net.Conn, error) {
+	if c.hostedGameDial != nil {
+		return c.hostedGameDial(ctx)
+	}
 	if c.GameAddress == "" {
 		return nil, errors.New("backend game address is empty")
 	}
@@ -243,6 +249,7 @@ func (c *Client) Health(ctx context.Context) error {
 	c.tournamentTransfer.Store(result.ForwardedSession == "v1" && slices.Contains(result.TransferNamespaces, "tournament"))
 	c.admissionStatus.Store(result.AdmissionStatus == "v1" && result.ForwardedSession == "v1")
 	c.hostedIdentityBinding.Store(result.ForwardedSession == "v1" && result.HostedIdentityBinding == "v1")
+	c.hostedTunnel.Store(c.Transport == TransportMTLS && result.HostedTunnel == "v1")
 	c.hostedWorkflow.Store(result.ForwardedSession == "v1" && result.HostedWorkflow == "v1")
 	c.lobbyWorkflow.Store(result.ForwardedSession == "v1" && result.LobbyWorkflow == "v1")
 	c.forwardedSession.Store(result.ForwardedSession == "v1")
