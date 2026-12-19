@@ -15,10 +15,10 @@ import (
 const lobbyPageSize = 4
 
 func (s *session) handleInputReply(ctx context.Context, body []byte) bool {
-	if !s.lobbyRoomChooser {
-		return s.handleInteractiveAuth(ctx, body)
-	}
 	id, err := protocol.InputPromptReplyID(body)
+	if !s.lobbyRoomChooser && s.interactiveAuthStage == authPromptIdle {
+		return err == nil && id >= 5 && id <= s.promptID
+	}
 	if err != nil || s.promptID == 0 || id != s.promptID {
 		return true
 	}
@@ -50,8 +50,7 @@ func (s *session) handleLobbyReply(ctx context.Context, body []byte) {
 		return
 	}
 	if !s.authCacheCurrent() {
-		s.authenticated, s.haUserUUID = false, ""
-		s.updateGuidanceIdentity()
+		s.clearLocalSignIn("authentication_expired")
 		s.beginInteractiveAuth()
 		return
 	}

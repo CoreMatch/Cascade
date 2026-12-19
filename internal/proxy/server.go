@@ -31,6 +31,7 @@ import (
 type authCache interface {
 	IsAuthenticated(gameUUID string) (string, bool)
 	SetAuthenticated(gameUUID, haUserUUID string, ttl time.Duration) error
+	RevokeAuthentication(context.Context, string, string) error
 }
 
 type rwArenaAdmissionClient interface {

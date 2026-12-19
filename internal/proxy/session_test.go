@@ -204,6 +204,13 @@ func (f *fakeAuthCache) SetAuthenticated(_ string, uuid string, _ time.Duration)
 	return nil
 }
 
+func (f *fakeAuthCache) RevokeAuthentication(_ context.Context, _ string, owner string) error {
+	if f.uuid == owner {
+		f.uuid, f.ok = "", false
+	}
+	return nil
+}
+
 // fakeStore satisfies database.Store for restoreAuth tests; only the
 // binding lookup is exercised.
 type fakeStore struct {

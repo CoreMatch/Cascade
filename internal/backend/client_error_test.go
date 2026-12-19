@@ -213,25 +213,31 @@ func TestCommandCutoverChecksCatalogBeforeRouting(t *testing.T) {
 	for _, test := range []struct {
 		name, cascade, avalon string
 		compatible            bool
+		advertised            []string
+		want                  string
 	}{
-		{"both legacy", "", "", true},
-		{"both enabled", PlayerCatalogDigest, PlayerCatalogDigest, true},
-		{"old proxy", "", PlayerCatalogDigest, false},
-		{"old backend", PlayerCatalogDigest, "", false},
-		{"different catalogs", PlayerCatalogDigest, "different", false},
+		{"both legacy", "", "", true, nil, ""},
+		{"both enabled", PlayerCatalogDigest, PlayerCatalogDigest, true, nil, PlayerCatalogDigest},
+		{"older edge accepts transition", previousPlayerCatalog, previousPlayerCatalog, true, []string{PlayerCatalogDigest, previousPlayerCatalog}, previousPlayerCatalog},
+		{"new edge picks current catalog", PlayerCatalogDigest, previousPlayerCatalog, true, []string{PlayerCatalogDigest, previousPlayerCatalog}, PlayerCatalogDigest},
+		{"new edge accepts previous backend", PlayerCatalogDigest, previousPlayerCatalog, true, nil, previousPlayerCatalog},
+		{"old proxy", "", PlayerCatalogDigest, false, nil, ""},
+		{"old backend", PlayerCatalogDigest, "", false, nil, ""},
+		{"different catalogs", PlayerCatalogDigest, "different", false, nil, ""},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/v1/health":
-					_ = json.NewEncoder(w).Encode(map[string]string{
+					_ = json.NewEncoder(w).Encode(map[string]any{
 						"backendId": "backend-a", "status": "ready", "playerCommandCatalog": test.avalon,
+						"playerCommandCatalogs": test.advertised,
 					})
 				case "/v1/sessions/session/identity":
 					var body map[string]string
 					_ = json.NewDecoder(r.Body).Decode(&body)
-					if body["playerCommandCatalog"] != test.cascade {
-						t.Errorf("identity request catalog = %q, want %q", body["playerCommandCatalog"], test.cascade)
+					if body["playerCommandCatalog"] != test.want {
+						t.Errorf("identity request catalog = %q, want %q", body["playerCommandCatalog"], test.want)
 					}
 					w.WriteHeader(http.StatusNoContent)
 				default:

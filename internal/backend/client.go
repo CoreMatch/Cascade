@@ -60,18 +60,21 @@ type Snapshot struct {
 }
 
 // PlayerCatalogDigest is verified against MC-Contract's player command catalog in CI.
-const PlayerCatalogDigest = "456baf3198dc32b417c770903793867c55c1e63889e71c04b4368408a174833e"
+const PlayerCatalogDigest = "b6714048b9c8cc6dbb700a867ad8f5b4586a5b1d8f89a63be4f06a8dceb3864a"
+
+const previousPlayerCatalog = "456baf3198dc32b417c770903793867c55c1e63889e71c04b4368408a174833e"
 
 var errCommandCatalogMismatch = errors.New("incompatible player command catalog")
 
 type Health struct {
-	TransferNamespaces   []string `json:"transferNamespaces"`
-	AdmissionStatus      string   `json:"admissionStatus"`
-	LobbyWorkflow        string   `json:"lobbyWorkflow"`
-	ForwardedSession     string   `json:"forwardedSession"`
-	BackendID            string   `json:"backendId"`
-	Status               string   `json:"status"`
-	PlayerCommandCatalog string   `json:"playerCommandCatalog"`
+	TransferNamespaces    []string `json:"transferNamespaces"`
+	AdmissionStatus       string   `json:"admissionStatus"`
+	LobbyWorkflow         string   `json:"lobbyWorkflow"`
+	ForwardedSession      string   `json:"forwardedSession"`
+	BackendID             string   `json:"backendId"`
+	Status                string   `json:"status"`
+	PlayerCommandCatalog  string   `json:"playerCommandCatalog"`
+	PlayerCommandCatalogs []string `json:"playerCommandCatalogs"`
 }
 
 type Status struct {
@@ -111,6 +114,7 @@ type Client struct {
 	http               *http.Client
 	tlsConfig          *tls.Config
 	commandCatalog     string
+	negotiatedCatalog  atomic.Pointer[string]
 	forwardedSession   atomic.Bool
 	lobbyWorkflow      atomic.Bool
 	admissionStatus    atomic.Bool
@@ -222,9 +226,16 @@ func (c *Client) Health(ctx context.Context) error {
 	if result.Status != "ready" || result.BackendID != c.ID {
 		return errors.New("backend is not ready or returned a mismatched backend ID")
 	}
-	if result.PlayerCommandCatalog != c.commandCatalog {
-		return errCommandCatalogMismatch
+	catalog := result.PlayerCommandCatalog
+	if catalog != c.commandCatalog {
+		if c.commandCatalog != PlayerCatalogDigest || catalog != previousPlayerCatalog {
+			return errCommandCatalogMismatch
+		}
+		if slices.Contains(result.PlayerCommandCatalogs, c.commandCatalog) {
+			catalog = c.commandCatalog
+		}
 	}
+	c.negotiatedCatalog.Store(&catalog)
 	c.tournamentTransfer.Store(result.ForwardedSession == "v1" && slices.Contains(result.TransferNamespaces, "tournament"))
 	c.admissionStatus.Store(result.AdmissionStatus == "v1" && result.ForwardedSession == "v1")
 	c.lobbyWorkflow.Store(result.ForwardedSession == "v1" && result.LobbyWorkflow == "v1")
@@ -279,8 +290,12 @@ func (c *Client) BindRoomIdentity(ctx context.Context, sessionID, token, expecte
 			body["expectedRoomCreatedAt"] = createdAt.UTC().Format(time.RFC3339Nano)
 		}
 	}
-	if c.commandCatalog != "" {
-		body["playerCommandCatalog"] = c.commandCatalog
+	catalog := c.commandCatalog
+	if negotiated := c.negotiatedCatalog.Load(); negotiated != nil {
+		catalog = *negotiated
+	}
+	if catalog != "" {
+		body["playerCommandCatalog"] = catalog
 	}
 	return c.do(ctx, http.MethodPut, "/sessions/"+url.PathEscape(sessionID)+"/identity", body, nil, true)
 }

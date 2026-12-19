@@ -247,7 +247,7 @@ func (s *Server) dispatchTransfer(ctx context.Context, source *session, key tran
 	})
 
 	address := net.JoinHostPort(strings.TrimSpace(s.cfg.PublicGameHost), strconv.Itoa(target.Port))
-	if err := source.writeHostedReconnect(address + "/" + record.selector); err != nil {
+	if err := source.writeTransferReconnect(record, identity, address); err != nil {
 		book.finish(record, "failed", "redirect_write_failed")
 	} else {
 		book.advance(record, "accepted", "redirected")
@@ -257,6 +257,16 @@ func (s *Server) dispatchTransfer(ctx context.Context, source *session, key tran
 	}
 	result, _ := book.receipt(key)
 	return result, nil
+}
+
+func (s *session) writeTransferReconnect(record *transferRecord, identity *guidanceIdentity, address string) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	current := s.guidanceIdentity.Load()
+	if current == nil || current.version != identity.version || !s.server.transfers.active(record) {
+		return transfer.ErrDenied
+	}
+	return s.writeReconnectLocked(address + "/" + record.selector)
 }
 
 func (s *session) currentTransferIdentity() *guidanceIdentity {
@@ -298,28 +308,58 @@ func (t *transfers) advance(record *transferRecord, from, to string) {
 	}
 }
 
+func (t *transfers) active(record *transferRecord) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return pendingTransfer(record.receipt.State) && time.Now().Before(record.expires)
+}
+
+func pendingTransfer(state string) bool {
+	return state == "accepted" || state == "redirected" || state == "bound"
+}
+
 func (t *transfers) finish(record *transferRecord, state, reason string) bool {
 	t.mu.Lock()
-	switch record.receipt.State {
-	case "accepted", "redirected", "bound":
-		record.receipt.State, record.receipt.Reason = state, reason
-		if record.source != nil {
-			if state != "admitted" {
-				record.source.entryCommitted.Store(false)
-			}
-			record.source = nil
-		}
-		delete(t.tickets, record.selector)
-		notify, receipt := record.onCompleted, record.receipt
-		record.onCompleted = nil
-		t.mu.Unlock()
-		if notify != nil {
-			notify(receipt)
-		}
-		return true
-	default:
+	if !pendingTransfer(record.receipt.State) {
 		t.mu.Unlock()
 		return false
+	}
+	notify, receipt := t.finishLocked(record, state, reason)
+	t.mu.Unlock()
+	if notify != nil {
+		notify(receipt)
+	}
+	return true
+}
+
+func (t *transfers) finishLocked(record *transferRecord, state, reason string) (func(transfer.Receipt), transfer.Receipt) {
+	record.receipt.State, record.receipt.Reason = state, reason
+	if record.source != nil {
+		if state != "admitted" {
+			record.source.entryCommitted.Store(false)
+		}
+		record.source = nil
+	}
+	delete(t.tickets, record.selector)
+	notify, receipt := record.onCompleted, record.receipt
+	record.onCompleted = nil
+	return notify, receipt
+}
+
+func (t *transfers) cancelSource(source *session, reason string) {
+	t.mu.Lock()
+	var notifications []func()
+	for _, record := range t.records {
+		if record.source == source && pendingTransfer(record.receipt.State) {
+			notify, receipt := t.finishLocked(record, "failed", reason)
+			if notify != nil {
+				notifications = append(notifications, func() { notify(receipt) })
+			}
+		}
+	}
+	t.mu.Unlock()
+	for _, notify := range notifications {
+		notify()
 	}
 }
 

@@ -11,17 +11,21 @@ var enMessages = map[string]string{
 	"msg.battleroom_empty": "Start commands with / in chat. No other rooms are available. Use /rooms to check again.",
 	"msg.battleroom_rooms": "Start commands with / in chat. Available rooms: %s. Use /goto %s to join or /rooms to see all rooms.",
 	"msg.unknown_command":  "Unknown command. Type /help to see available commands.",
-	"msg.chat_sign_in":     "Register at %s, then use /login <email/username> <password> to sign in before chatting.",
+	"msg.chat_sign_in":     "Register at %s, then use /login to open the sign-in dialog before chatting.",
 	// --- Chat rate limiting ---
 	"msg.rate_limit": "You are sending messages too fast, please try again later.",
 
 	// --- Armorial Authentication ---
-	"msg.ha_not_configured":     "Authentication service is not configured.",
-	"msg.already_authenticated": "You are already authenticated.",
-	"msg.auth_failed_service":   "Authentication failed: service unavailable.",
-	"msg.auth_failed_creds":     "Authentication failed: incorrect username or password.",
-	"msg.auth_success":          "Authentication successful.",
-	"msg.login_usage":           "Usage: /login <email/username> <password>",
+	"msg.ha_not_configured":        "Authentication service is not configured.",
+	"msg.already_authenticated":    "You are already authenticated.",
+	"msg.auth_failed_service":      "Authentication failed: service unavailable.",
+	"msg.auth_failed_creds":        "Authentication failed: incorrect username or password.",
+	"msg.logout_usage":             "Usage: /logout",
+	"msg.logout_done":              "You are signed out.",
+	"msg.logout_cache_unavailable": "Signed out here. The server could not clear remembered sign-in.",
+	"msg.logout_enhanced":          "Signed out of this Enhanced connection.",
+	"msg.auth_success":             "Authentication successful.",
+	"msg.login_usage":              "Usage: /login <email/username> <password>",
 
 	// --- Armorial account claim ---
 	"msg.claim_usage":            "Usage: /claim <new password> <email>",

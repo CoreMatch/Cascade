@@ -8,17 +8,21 @@ var zhMessages = map[string]string{
 	"msg.battleroom_empty": "聊天命令以 / 开头。当前没有其他可加入的房间，可用 /rooms 再查看。",
 	"msg.battleroom_rooms": "聊天命令以 / 开头。可加入的房间：%s。使用 /goto %s 加入，或用 /rooms 查看全部房间。",
 	"msg.unknown_command":  "未知命令。输入 /help 查看可用命令。",
-	"msg.chat_sign_in":     "请在 %s 注册，然后输入 /login <邮箱或用户名> <密码> 登录后再聊天。",
+	"msg.chat_sign_in":     "请在 %s 注册，然后输入 /login 打开登录弹窗，登录后再聊天。",
 	// --- 聊天限流 ---
 	"msg.rate_limit": "消息发送过快，请稍后再试。",
 
 	// --- Armorial 认证 ---
-	"msg.ha_not_configured":     "认证服务未配置。",
-	"msg.already_authenticated": "你已经认证过了。",
-	"msg.auth_failed_service":   "认证失败: 服务不可用。",
-	"msg.auth_failed_creds":     "认证失败: 用户名或密码错误。",
-	"msg.auth_success":          "认证成功。",
-	"msg.login_usage":           "用法: /login <邮箱/用户名> <密码>",
+	"msg.ha_not_configured":        "认证服务未配置。",
+	"msg.already_authenticated":    "你已经认证过了。",
+	"msg.auth_failed_service":      "认证失败: 服务不可用。",
+	"msg.auth_failed_creds":        "认证失败: 用户名或密码错误。",
+	"msg.logout_usage":             "用法: /logout",
+	"msg.logout_done":              "你已退出登录。",
+	"msg.logout_cache_unavailable": "你已退出当前连接的登录。服务器暂时无法清除记住的登录状态。",
+	"msg.logout_enhanced":          "你已退出本次增强连接。",
+	"msg.auth_success":             "认证成功。",
+	"msg.login_usage":              "用法: /login <邮箱/用户名> <密码>",
 
 	// --- Armorial 账号认领 ---
 	"msg.claim_usage":            "用法: /claim <新密码> <邮箱>",

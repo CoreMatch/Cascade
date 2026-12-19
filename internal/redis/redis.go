@@ -59,3 +59,13 @@ func (c *Client) IsAuthenticated(gameUUID string) (string, bool) {
 	return val, true
 }
 
+// RevokeAuthentication preserves a newer cache entry owned by another account.
+func (c *Client) RevokeAuthentication(ctx context.Context, gameUUID, owner string) error {
+	key := c.prefix + "auth:" + gameUUID
+	return c.rdb.Eval(ctx, `
+		if redis.call('GET', KEYS[1]) == ARGV[1] then
+			return redis.call('DEL', KEYS[1])
+		end
+		return 0
+	`, []string{key}, owner).Err()
+}

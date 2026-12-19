@@ -299,7 +299,7 @@ func (s *session) bindRegisteredPlayer(ctx context.Context, body []byte) error {
 		return errors.New("hosted entry does not match the signed-in player or room")
 	}
 	if s.movement != nil && (!s.authenticated || s.playerID != s.movement.playerID ||
-		s.haUserUUID != s.movement.accountID || !time.Now().Before(s.movement.expires)) {
+		s.haUserUUID != s.movement.accountID || !s.server.transfers.active(s.movement)) {
 		return errors.New("transfer does not match the current signed-in identity")
 	}
 	token, err := s.server.signer.Sign(s.backendClient.ID, s.sessionID, playerID, time.Now())
@@ -453,8 +453,9 @@ func (s *session) restoreAuth() {
 }
 
 var playerCommands = map[string]func(*session, context.Context, string){
-	"login": (*session).commandLogin,
-	"claim": (*session).commandClaim,
+	"login":  (*session).commandLogin,
+	"logout": (*session).commandLogout,
+	"claim":  (*session).commandClaim,
 	"whoami": func(s *session, _ context.Context, args string) {
 		if strings.TrimSpace(args) != "" {
 			s.replyCommandUsage("msg.usage.whoami")
@@ -486,19 +487,18 @@ func (s *session) handleAuthChat(ctx context.Context, body []byte) bool {
 
 	command, validCommand := plugin.ParsePlayerCommand(message)
 	localBuiltin := command.Source == "" || command.Source == "cascade"
+	if validCommand && localBuiltin && command.Name == "logout" {
+		s.commandLogout(ctx, command.Arguments)
+		return true
+	}
 	accountCommand := localBuiltin && (command.Name == "login" || command.Name == "claim")
 	if accountCommand && s.arenaAdmission != nil {
 		s.reply(i18n.T(s.locale, "msg.already_authenticated"))
 		return true
 	}
 	if gated {
-		if s.authenticated && !s.arenaVerified.Load() {
-			uuid, active := s.server.rdb.IsAuthenticated(s.playerID)
-			if !active || uuid != s.haUserUUID {
-				s.authenticated, s.haUserUUID = false, ""
-				s.roomPromptOpen = false
-				s.updateGuidanceIdentity()
-			}
+		if s.authenticated && !s.authCacheCurrent() {
+			s.clearLocalSignIn("authentication_expired")
 		}
 		if !s.authenticated && !accountCommand {
 			s.replySignInGuidance()
@@ -652,12 +652,12 @@ func (s *session) readBattleroomAdmission(ctx context.Context) (done, failed boo
 		(!s.expectedRoomCreatedAt.IsZero() && !admitted.RoomCreatedAt.Equal(s.expectedRoomCreatedAt)) {
 		return false, true
 	}
+	if s.movement != nil && !s.server.transfers.finish(s.movement, "admitted", "") {
+		return false, true
+	}
 	s.admittedRoom.Store(&admitted.RoomCode)
 	s.server.transfers.track(s)
 	s.maybeEmitLobbyReady()
-	if s.movement != nil {
-		s.server.transfers.finish(s.movement, "admitted", "")
-	}
 	if s.hostedEntry != nil {
 		if identity := s.guidanceIdentity.Load(); identity != nil {
 			s.confirmHostedAdmission(ctx, identity.locale)
@@ -732,6 +732,10 @@ func (s *session) allowCommand(limit int) bool {
 }
 
 func (s *session) commandLogin(ctx context.Context, args string) {
+	if strings.TrimSpace(args) == "" {
+		s.startAccountDialog(authPromptChoose)
+		return
+	}
 	args = strings.TrimLeft(args, " \t")
 	separator := strings.IndexAny(args, " \t")
 	if separator < 1 || separator == len(args)-1 {
@@ -799,6 +803,10 @@ func (s *session) loginCredentials(ctx context.Context, identifier, password str
 }
 
 func (s *session) commandClaim(ctx context.Context, args string) {
+	if strings.TrimSpace(args) == "" {
+		s.startAccountDialog(authPromptClaimEmail)
+		return
+	}
 	args = strings.TrimRight(args, " \t")
 	separator := strings.LastIndexAny(args, " \t")
 	if separator < 1 || strings.TrimSpace(args[:separator]) == "" {
@@ -899,25 +907,40 @@ func (s *session) beginInteractiveAuth() {
 	if s.arenaAdmission != nil || s.authenticated || !s.server.cfg.RequireChatSignIn || s.server.auth == nil {
 		return
 	}
-	s.interactiveAuthStage = authPromptChoose
-	s.sendInteractivePrompt(s.authPromptMessage(authPromptChoose))
+	s.startAccountDialog(authPromptChoose)
+}
+
+func (s *session) startAccountDialog(stage authPromptStage) {
+	if s.server.auth == nil {
+		s.reply(i18n.T(s.locale, "msg.ha_not_configured"))
+		return
+	}
+	if s.authenticated {
+		s.reply(i18n.T(s.locale, "msg.already_authenticated"))
+		return
+	}
+	s.roomPromptOpen = false
+	s.avalonPrompt = 0
+	s.interactiveAuthValue = ""
+	s.interactiveAuthStage = stage
+	s.sendInteractivePrompt(s.authPromptMessage(stage))
 }
 
 func (s *session) sendInteractivePrompt(message string) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	id := int32(5)
-	if s.lobbyRoomChooser {
+	if s.forwarded != nil {
+		s.promptID = s.dialogs.open(true, 0)
+	} else {
 		if s.promptID == 0 {
-			s.promptID = 5
+			s.promptID = 4
+			if s.lobbyRoomChooser {
+				s.promptID++
+			}
 		}
 		s.promptID++
-		id = s.promptID
 	}
-	if s.forwarded != nil {
-		id = s.dialogs.open(true, 0)
-		s.promptID = id
-	}
+	id := s.promptID
 	packet, err := protocol.EncodeInputPromptWithID(id, message)
 	if err != nil {
 		return

@@ -42,6 +42,7 @@ type hostedRoom struct {
 }
 
 type hostedTicket struct {
+	source    *session
 	room      *hostedRoom
 	playerID  string
 	accountID string
@@ -87,6 +88,23 @@ func closeHostedReservation(client *backend.Client, id string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
 	_ = client.CloseHostedRoom(ctx, id)
+}
+
+func (h *hostedLobby) cancelEntries(source *session) {
+	h.mu.Lock()
+	var abandon []*hostedRoom
+	for key, ticket := range h.tickets {
+		if ticket.source == source {
+			delete(h.tickets, key)
+			if ticket.creator {
+				abandon = append(abandon, ticket.room)
+			}
+		}
+	}
+	h.mu.Unlock()
+	for _, room := range abandon {
+		go h.closeRoom(room)
+	}
 }
 
 func (h *hostedLobby) useTicket(key string) *hostedTicket {
@@ -292,7 +310,7 @@ func (s *session) redirectToHosted(room *hostedRoom, creator bool) bool {
 		h.mu.Unlock()
 		return false
 	}
-	h.tickets[key] = &hostedTicket{room: room, playerID: s.playerID, accountID: s.haUserUUID, creator: creator}
+	h.tickets[key] = &hostedTicket{room: room, source: s, playerID: s.playerID, accountID: s.haUserUUID, creator: creator}
 	h.mu.Unlock()
 	time.AfterFunc(20*time.Second, func() {
 		if ticket := h.useTicket(key); ticket != nil && creator {
@@ -309,6 +327,10 @@ func (s *session) redirectToHosted(room *hostedRoom, creator bool) bool {
 func (s *session) writeHostedReconnect(address string) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
+	return s.writeReconnectLocked(address)
+}
+
+func (s *session) writeReconnectLocked(address string) error {
 	_ = s.client.SetWriteDeadline(time.Now().Add(time.Second))
 	defer s.client.SetWriteDeadline(time.Time{})
 	return protocol.WritePacket(s.client, protocol.EncodeReconnect(address))
