@@ -555,6 +555,15 @@ func (s *session) handleAuthChat(ctx context.Context, body []byte) bool {
 		s.publishHostedRoom(ctx, command.Arguments)
 		return true
 	}
+	if s.ownsPlayerNavigation() && s.admittedRoom.Load() != nil && (localBuiltin || command.Source == "avalon") &&
+		(command.Name == "rooms" || command.Name == "goto") {
+		event := "goto"
+		if command.Name == "rooms" {
+			event = "open"
+		}
+		s.advanceAvalonNavigation(ctx, event, command.Arguments)
+		return true
+	}
 	if s.avalonLobby && (localBuiltin || command.Source == "avalon") {
 		switch command.Name {
 		case "rooms":
@@ -566,16 +575,6 @@ func (s *session) handleAuthChat(ctx context.Context, body []byte) bool {
 			return true
 		case "goto":
 			s.advanceAvalonLobby(ctx, "goto", command.Arguments)
-			return true
-		}
-	}
-	if !s.avalonLobby && s.ownsPlayerNavigation() && (localBuiltin || command.Source == "avalon") {
-		if command.Name == "rooms" || command.Name == "goto" {
-			event := "goto"
-			if command.Name == "rooms" {
-				event = "open"
-			}
-			s.advanceAvalonNavigation(ctx, event, command.Arguments)
 			return true
 		}
 	}

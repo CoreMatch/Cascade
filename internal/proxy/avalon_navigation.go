@@ -75,11 +75,8 @@ func (s *session) avalonNavigationStep(ctx context.Context, event, input string)
 // the return route, and admission still happens at the lobby Avalon.
 func (s *session) navigationRoutes() []backend.JumpRoom {
 	routes := s.roomRoutes()
-	if s.backendClient.ID == s.server.cfg.DefaultBackendID {
-		return routes
-	}
 	lobby, ok := s.server.normalLobbyReturn()
-	if !ok {
+	if !ok || (s.admittedRoom.Load() != nil && strings.EqualFold(*s.admittedRoom.Load(), lobby.Code)) {
 		return routes
 	}
 	for i := range routes {
@@ -128,7 +125,7 @@ func (s *session) joinNavigationRoom(ctx context.Context, code string) bool {
 			return false
 		}
 		return s.jumpToRoomWithReturn(ctx, strings.TrimSpace(s.server.cfg.PublicGameHost), room,
-			s.backendClient.ID != s.server.cfg.DefaultBackendID && room.Backend.ID == s.server.cfg.DefaultBackendID)
+			room.Backend.ID == s.server.cfg.DefaultBackendID)
 	}
 	return false
 }

@@ -59,12 +59,12 @@ func (s *session) handleLobbyReply(ctx context.Context, body []byte) {
 	if err != nil {
 		return
 	}
-	if s.avalonLobby {
-		s.advanceAvalonLobby(ctx, "input", value)
+	if s.ownsPlayerNavigation() && s.admittedRoom.Load() != nil {
+		s.advanceAvalonNavigation(ctx, "input", value)
 		return
 	}
-	if s.ownsPlayerNavigation() {
-		s.advanceAvalonNavigation(ctx, "input", value)
+	if s.avalonLobby {
+		s.advanceAvalonLobby(ctx, "input", value)
 		return
 	}
 	code := strings.TrimSpace(value)

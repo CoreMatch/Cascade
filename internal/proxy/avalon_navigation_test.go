@@ -75,6 +75,8 @@ func TestAdmittedAvalonOwnsNavigationCommands(t *testing.T) {
 		playerID: "player", haUserUUID: "account", authenticated: true,
 		forwarded: &forwardedConnection{locale: "en"},
 	}
+	roomCode := "CURRENT"
+	s.admittedRoom.Store(&roomCode)
 	s.updateGuidanceIdentity()
 
 	writer := protocol.NewWriter()
