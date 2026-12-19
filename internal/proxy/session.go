@@ -230,6 +230,9 @@ func (s *session) backendToClient(ctx context.Context) error {
 		}
 		packet, raw, err := protocol.ReadPacketRaw(s.backend)
 		if err != nil {
+			if s.movement != nil && s.server.transfers.finish(s.movement, "failed", "destination_disconnected") {
+				s.kick(s.server.transferFailureMessage(s.arenaAdmission != nil))
+			}
 			return err
 		}
 		s.trace("b->c", packet.Type, len(raw))
