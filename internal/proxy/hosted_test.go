@@ -64,10 +64,37 @@ func exerciseHostedHandoff(t *testing.T, invitations *fixtureInvitations) {
 	defer child.Close()
 	var managerMu sync.Mutex
 	state, listed := "ready", false
+	var reserveRequestID string
+	reserveCalls := 0
 	managerServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		managerMu.Lock()
 		defer managerMu.Unlock()
 		switch {
+		case r.Method == http.MethodPost:
+			var request struct {
+				RequestID string `json:"requestId"`
+			}
+			if json.NewDecoder(r.Body).Decode(&request) != nil || request.RequestID == "" {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			reserveCalls++
+			if reserveCalls == 1 {
+				// The manager committed the reservation but the reply never reached Cascade.
+				reserveRequestID = request.RequestID
+				conn, _, err := http.NewResponseController(w).Hijack()
+				if err != nil {
+					t.Error(err)
+					w.WriteHeader(http.StatusInternalServerError)
+					return
+				}
+				_ = conn.Close()
+				return
+			}
+			if reserveRequestID != request.RequestID {
+				w.WriteHeader(http.StatusConflict)
+				return
+			}
 		case r.Method == http.MethodDelete:
 			state = "closed"
 			w.WriteHeader(http.StatusNoContent)
@@ -112,6 +139,12 @@ func exerciseHostedHandoff(t *testing.T, invitations *fixtureInvitations) {
 	room, err := creator.reserveHostedRoom(ctx, manager)
 	if err != nil {
 		t.Fatal(err)
+	}
+	managerMu.Lock()
+	attempts := reserveCalls
+	managerMu.Unlock()
+	if attempts != 2 {
+		t.Fatalf("lost reservation reply produced %d create attempts", attempts)
 	}
 	if invitations != nil && room.code != "" {
 		t.Fatal("room acquired its Gyllir invitation before creator admission")
