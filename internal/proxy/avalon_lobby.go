@@ -98,7 +98,7 @@ func (s *session) avalonLobbyStep(ctx context.Context, event, input string) back
 		})
 	}
 	for _, entry := range s.availableRooms(ctx) {
-		if lobbyRoute(entry) {
+		if s.canListLobbyRoute(entry) {
 			addListing(entry.Room)
 		}
 	}

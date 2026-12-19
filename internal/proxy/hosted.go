@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"cascade/internal/backend"
@@ -41,6 +42,8 @@ type hostedRoom struct {
 	active            bool
 	public            bool // legacy manager visibility
 	managedVisibility bool
+	invitation        *hostedInvitation
+	activating        atomic.Bool
 }
 
 type hostedTicket struct {
@@ -76,7 +79,9 @@ func (h *hostedLobby) closeRoom(room *hostedRoom) {
 		return
 	}
 	close(room.done)
-	delete(h.rooms, room.code)
+	if h.rooms[room.code] == room {
+		delete(h.rooms, room.code)
+	}
 	for key, ticket := range h.tickets {
 		if ticket.room == room {
 			delete(h.tickets, key)
@@ -84,6 +89,11 @@ func (h *hostedLobby) closeRoom(room *hostedRoom) {
 	}
 	h.mu.Unlock()
 	closeHostedReservation(room.manager, room.id)
+	if room.invitation != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+		defer cancel()
+		_, _ = room.invitation.write(ctx, room, "closed")
+	}
 }
 
 func closeHostedReservation(client *backend.Client, id string) {
@@ -253,6 +263,14 @@ func (s *session) reserveHostedRoom(ctx context.Context, manager *backend.Client
 	cancel()
 	h := s.server.hosted
 	room := &hostedRoom{id: id, manager: manager, client: client, route: route, done: make(chan struct{}), managedVisibility: reservation.Listed != nil}
+	if s.server.invitations != nil {
+		if !room.managedVisibility || !room.client.SupportsAdmissionStatus() {
+			return nil, errors.New("Gyllir room invitations need exact Avalon admission and visibility")
+		}
+		room.invitation = newHostedInvitation(s.server.invitations)
+		retained = true
+		return room, nil
+	}
 	var directoryRooms []backend.Room
 	if s.server.directory != nil {
 		directoryRooms = s.server.directory.SnapshotRooms()
@@ -294,11 +312,19 @@ func (s *session) joinHostedRoom(ctx context.Context, code string) bool {
 	}
 	h := s.server.hosted
 	h.mu.Lock()
-	room := h.rooms[strings.ToUpper(code)]
+	room := h.rooms[strings.ToUpper(strings.TrimSpace(code))]
 	eligible := room != nil && room.active
 	h.mu.Unlock()
 	if !eligible {
 		return false
+	}
+	if room.invitation != nil {
+		request, cancel := context.WithTimeout(ctx, 4*time.Second)
+		destination, err := room.invitation.api.Resolve(request, code)
+		cancel()
+		if err != nil || destination != room.invitation.destination {
+			return false
+		}
 	}
 	probe, cancel := context.WithTimeout(ctx, time.Second)
 	_, eligible = room.currentListing(probe, false)
@@ -415,17 +441,38 @@ func (s *session) confirmHostedAdmission(ctx context.Context, locale string) {
 		return
 	}
 	room := entry.room
+	if !room.activating.CompareAndSwap(false, true) {
+		return
+	}
 	if err := room.manager.ActivateHostedRoom(ctx, room.id, entry.playerID); err != nil {
 		go s.server.hosted.closeRoom(room)
 		return
 	}
+	code := room.code
+	if room.invitation != nil {
+		request, cancel := context.WithTimeout(ctx, 5*time.Second)
+		assigned, err := room.invitation.write(request, room, "private")
+		cancel()
+		if err != nil {
+			s.reply(i18n.T(locale, "hosted.unavailable"))
+			go s.server.hosted.closeRoom(room)
+			return
+		}
+		code = assigned
+	}
 	h := s.server.hosted
 	h.mu.Lock()
-	if !room.closed() {
-		room.active = true
+	if room.closed() {
+		h.mu.Unlock()
+		return
 	}
+	room.code, room.active = code, true
+	h.rooms[code] = room
 	h.mu.Unlock()
-	s.reply(i18n.T(locale, "hosted.invitation", room.code))
+	if room.invitation != nil {
+		go room.invitation.renew(room)
+	}
+	s.reply(i18n.T(locale, "hosted.invitation", code))
 }
 
 func (s *session) publishHostedRoom(ctx context.Context, args string) {
@@ -442,6 +489,10 @@ func (s *session) publishHostedRoom(ctx context.Context, args string) {
 		defer cancel()
 		allowed = s.authCacheCurrent() && entry.room.manager.SetHostedVisibility(request, entry.room.id,
 			entry.playerID, entry.room.route.CreatedAt, true) == nil && !entry.room.closed()
+		if allowed && entry.room.invitation != nil {
+			_, err := entry.room.invitation.write(request, entry.room, "public")
+			allowed = err == nil && !entry.room.closed()
+		}
 	}
 	if allowed {
 		s.reply(i18n.T(s.locale, "hosted.listed", entry.room.code))
@@ -461,7 +512,8 @@ func (h *hostedLobby) publicListingsFiltered(ctx context.Context, include func(*
 	h.mu.Lock()
 	var rooms []*hostedRoom
 	for _, room := range h.rooms {
-		if room.active && (room.managedVisibility || room.public) && include(room) {
+		if room.active && (room.managedVisibility || room.public) &&
+			(room.invitation == nil || room.invitation.listed()) && include(room) {
 			rooms = append(rooms, room)
 		}
 	}

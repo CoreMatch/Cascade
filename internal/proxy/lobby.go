@@ -7,6 +7,7 @@ import (
 	"time"
 	"unicode"
 
+	"cascade/internal/auth"
 	"cascade/internal/backend"
 	"cascade/internal/i18n"
 	"cascade/internal/protocol"
@@ -83,6 +84,9 @@ func (s *session) handleLobbyReply(ctx context.Context, body []byte) {
 }
 
 func (s *session) joinLobbyRoom(ctx context.Context, code string) bool {
+	if s.server.invitations != nil && auth.IsRWInvitationCode(code) {
+		return s.joinHostedRoom(ctx, code)
+	}
 	if s.hostedAvailable() && s.joinHostedRoom(ctx, code) {
 		return true
 	}
@@ -116,7 +120,7 @@ func (s *session) showLobbyRooms(ctx context.Context, unavailable bool) {
 	}
 	var listings []string
 	for _, room := range rooms {
-		if lobbyRoute(room) {
+		if s.canListLobbyRoute(room) {
 			title := strings.Map(func(r rune) rune {
 				if unicode.IsControl(r) {
 					return ' '
@@ -166,4 +170,8 @@ func (s *session) showLobbyRooms(ctx context.Context, unavailable bool) {
 	message = append(message, i18n.T(s.locale, "lobby.stay"))
 	s.roomPromptOpen = true
 	s.sendInteractivePrompt(strings.Join(message, "\n"))
+}
+
+func (s *session) canListLobbyRoute(route backend.JumpRoom) bool {
+	return lobbyRoute(route) && (s.server.invitations == nil || !auth.IsRWInvitationCode(route.Code))
 }

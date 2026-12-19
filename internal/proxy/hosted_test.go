@@ -3,6 +3,7 @@ package proxy
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -12,14 +13,52 @@ import (
 	"testing"
 	"time"
 
+	"cascade/internal/auth"
 	"cascade/internal/backend"
 	"cascade/internal/config"
 	"cascade/internal/protocol"
 )
 
 func TestHostedHandoffRequiresOneTimeTicketAndCreatorAdmission(t *testing.T) {
+	t.Run("native", func(t *testing.T) { exerciseHostedHandoff(t, nil) })
+	t.Run("gyllir", func(t *testing.T) { exerciseHostedHandoff(t, new(fixtureInvitations)) })
+}
+
+type fixtureInvitations struct {
+	mu    sync.Mutex
+	state auth.RWInvitation
+}
+
+func (i *fixtureInvitations) Write(_ context.Context, destination string, revision int64, state string) (auth.RWInvitation, error) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if revision <= i.state.Revision || i.state.State == "closed" || (i.state.Destination != "" && destination != i.state.Destination) {
+		return auth.RWInvitation{}, errors.New("stale fixture invitation")
+	}
+	code := "Q1234"
+	if state == "closed" {
+		code = ""
+	}
+	i.state = auth.RWInvitation{Destination: destination, Revision: revision, State: state, Code: code, Expires: time.Now().Add(time.Minute)}
+	return i.state, nil
+}
+
+func (i *fixtureInvitations) Resolve(_ context.Context, code string) (string, error) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if i.state.State == "closed" || i.state.Code == "" || !strings.EqualFold(i.state.Code, code) {
+		return "", errors.New("fixture code unavailable")
+	}
+	return i.state.Destination, nil
+}
+
+func exerciseHostedHandoff(t *testing.T, invitations *fixtureInvitations) {
 	created := time.Now().UTC()
-	child := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	child := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/health" {
+			_ = json.NewEncoder(w).Encode(backend.Health{BackendID: "generation", Status: "ready", AdmissionStatus: "v1", ForwardedSession: "v1"})
+			return
+		}
 		_ = json.NewEncoder(w).Encode(backend.Snapshot{BackendID: "generation", GeneratedAt: created, ExactRoomInstanceBinding: true, Rooms: []backend.Room{{Code: "generation", Title: "Room", MaxPlayers: 10, Players: 1, CreatedAt: created}}})
 	}))
 	defer child.Close()
@@ -65,13 +104,19 @@ func TestHostedHandoffRequiresOneTimeTicketAndCreatorAdmission(t *testing.T) {
 		t.Fatal(err)
 	}
 	server := &Server{hosted: hosted, rdb: &fakeAuthCache{uuid: "account", ok: true}}
+	if invitations != nil {
+		server.invitations = invitations
+	}
 	ctx := context.Background()
 	creator := &session{server: server, playerID: "creator", haUserUUID: "account", lobbyRoomChooser: true, writeMu: new(sync.Mutex), locale: "en"}
 	room, err := creator.reserveHostedRoom(ctx, manager)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !regexp.MustCompile(`^[A-Z][0-9]{4}$`).MatchString(room.code) {
+	if invitations != nil && room.code != "" {
+		t.Fatal("room acquired its Gyllir invitation before creator admission")
+	}
+	if invitations == nil && !regexp.MustCompile(`^[A-Z][0-9]{4}$`).MatchString(room.code) {
 		t.Fatalf("invalid hosted room code %q", room.code)
 	}
 	if len(hosted.publicListingsFiltered(ctx, func(*hostedRoom) bool { return true })) != 0 {
@@ -104,13 +149,19 @@ func TestHostedHandoffRequiresOneTimeTicketAndCreatorAdmission(t *testing.T) {
 	if creator.hostedEntry == nil || creator.hostedEntry.playerID != "creator" || hosted.useTicket(key) != nil {
 		t.Fatal("creator ticket was missing, misbound or reusable")
 	}
-	for _, action := range []func(){func() { creator.confirmHostedAdmission(ctx, "en") }, func() { creator.publishHostedRoom(ctx, "") }} {
+	for step, action := range []func(){func() { creator.confirmHostedAdmission(ctx, "en") }, func() { creator.publishHostedRoom(ctx, "") }} {
 		done := make(chan struct{})
 		go func() { action(); close(done) }()
 		if message, err := protocol.ReadPacket(peer); err != nil || !strings.Contains(string(message.Body), room.code) {
 			t.Fatalf("missing room code in hosted room response: %v", err)
 		}
 		<-done
+		if step == 0 && len(hosted.publicListingsFiltered(ctx, func(*hostedRoom) bool { return true })) != 0 {
+			t.Fatal("a private room appeared in public listings after creator admission")
+		}
+	}
+	if invitations != nil && room.code != "Q1234" {
+		t.Fatalf("hosted room did not retain the Gyllir assignment: %q", room.code)
 	}
 	if listings := hosted.publicListingsFiltered(ctx, func(*hostedRoom) bool { return true }); len(listings) != 1 || listings[0].Code != room.code {
 		t.Fatalf("published room missing from directory: %v", listings)
@@ -135,6 +186,11 @@ func TestHostedHandoffRequiresOneTimeTicketAndCreatorAdmission(t *testing.T) {
 		t.Fatalf("Cascade retained a listing withdrawn by the manager: %v", listings)
 	}
 	hosted.closeRoom(room)
+	if invitations != nil {
+		if _, err := invitations.Resolve(ctx, room.code); err == nil {
+			t.Fatal("Cascade closed the room without retiring its Gyllir code")
+		}
+	}
 	if listings := hosted.publicListingsFiltered(ctx, func(*hostedRoom) bool { return true }); len(listings) != 0 || !room.closed() || guest.joinHostedRoom(ctx, room.code) {
 		t.Fatal("closed hosted room is still available")
 	}

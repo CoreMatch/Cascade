@@ -58,6 +58,7 @@ type Server struct {
 	arenaTLS     *tls.Config
 	arenaAPI     rwArenaAdmissionClient
 	armorialAPI  rwArmorialAdmission
+	invitations  hostedInvitations
 	armorialKey  []byte
 	arenaRollout arenaRollout
 	arenaPortsMu sync.RWMutex
@@ -85,6 +86,7 @@ func NewServer(cfg config.Config, logger *log.Logger, db database.Store, rdb *re
 	}
 	var arenaAPI rwArenaAdmissionClient
 	var armorialAPI rwArmorialAdmission
+	var invitations hostedInvitations
 	var armorialKey []byte
 	if settings := cfg.RWArena; settings.Enabled {
 		if !auth.ValidArenaResource(settings.Resource) || settings.Resource == settings.AuthorizationResource ||
@@ -106,6 +108,10 @@ func NewServer(cfg config.Config, logger *log.Logger, db database.Store, rdb *re
 			}
 			armorialAPI, err = auth.NewRWArmorialClient(settings.APIURL, cfg.HRPAuthURL, settings.ArmorialIssuer,
 				settings.Deployment, settings.AuthorizationClientID, settings.ServiceKey)
+			if err == nil && cfg.HostedRoomsEnabled {
+				invitations, err = auth.NewRWInvitations(settings.APIURL, cfg.HRPAuthURL,
+					settings.Deployment, settings.Lobby, settings.AuthorizationClientID, settings.ServiceKey)
+			}
 		}
 		if err != nil {
 			return nil, fmt.Errorf("configure RW authorization client: %w", err)
@@ -115,6 +121,7 @@ func NewServer(cfg config.Config, logger *log.Logger, db database.Store, rdb *re
 		cfg: cfg, logger: logger, db: db, rdb: cache, auth: authClient,
 		directory: directory, signer: signer, plugins: plugins,
 		arenaTLS: arenaTLS, arenaAPI: arenaAPI, armorialAPI: armorialAPI, armorialKey: armorialKey,
+		invitations: invitations,
 		arenaRollout: arenaRollout{
 			negotiating: arenaTLS != nil, publishing: arenaTLS != nil && cfg.RWArena.PublishLobby,
 		},
