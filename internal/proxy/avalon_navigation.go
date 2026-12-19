@@ -16,6 +16,21 @@ func (s *session) ownsPlayerNavigation() bool {
 	return s.forwarded != nil && s.backendClient != nil && s.backendClient.SupportsPlayerNavigation()
 }
 
+// inDesignatedLobbyWorkflow distinguishes the resident lobby room from a
+// room hosted by that same backend. The former keeps creation and browsing;
+// the latter uses navigation without taking over their prompts.
+func (s *session) inDesignatedLobbyWorkflow() bool {
+	if !s.avalonLobby {
+		return false
+	}
+	room := s.admittedRoom.Load()
+	if room == nil {
+		return true
+	}
+	lobby, ok := s.server.normalLobbyReturn()
+	return ok && lobby.Backend == s.backendClient && strings.EqualFold(lobby.Code, *room)
+}
+
 func (s *session) advanceAvalonNavigation(ctx context.Context, event, input string) {
 	if !s.authenticated || !s.authCacheCurrent() || s.entryCommitted.Load() {
 		return
