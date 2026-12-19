@@ -23,12 +23,10 @@ func (s *session) inDesignatedLobbyWorkflow() bool {
 	if !s.avalonLobby {
 		return false
 	}
-	room := s.admittedRoom.Load()
-	if room == nil {
-		return true
-	}
-	lobby, ok := s.server.normalLobbyReturn()
-	return ok && lobby.Backend == s.backendClient && strings.EqualFold(lobby.Code, *room)
+	// A session created by a room transfer keeps the lobby chooser capability
+	// even when its backend also serves the designated lobby. Its movement
+	// identity, rather than the current room code, distinguishes the two roles.
+	return s.movement == nil || s.movement.returnToLobby
 }
 
 func (s *session) advanceAvalonNavigation(ctx context.Context, event, input string) {
@@ -91,7 +89,7 @@ func (s *session) avalonNavigationStep(ctx context.Context, event, input string)
 func (s *session) navigationRoutes() []backend.JumpRoom {
 	routes := s.roomRoutes()
 	lobby, ok := s.server.normalLobbyReturn()
-	if !ok || (s.admittedRoom.Load() != nil && strings.EqualFold(*s.admittedRoom.Load(), lobby.Code)) {
+	if !ok {
 		return routes
 	}
 	for i := range routes {

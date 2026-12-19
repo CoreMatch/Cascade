@@ -174,3 +174,17 @@ func TestNavigationReturnsToDesignatedLobbyWithoutJumpPort(t *testing.T) {
 		t.Fatalf("navigation routes = %+v, want the designated lobby on Cascade ingress", routes)
 	}
 }
+
+func TestRoomTransferDoesNotBecomeDesignatedLobbyWorkflow(t *testing.T) {
+	session := &session{
+		avalonLobby: true,
+		movement:    &transferRecord{returnToLobby: false},
+	}
+	if session.inDesignatedLobbyWorkflow() {
+		t.Fatal("a transfer into a room took over lobby creation workflow")
+	}
+	session.movement.returnToLobby = true
+	if !session.inDesignatedLobbyWorkflow() {
+		t.Fatal("an arrival returned to the designated lobby lost its chooser workflow")
+	}
+}
