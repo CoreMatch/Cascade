@@ -563,6 +563,12 @@ func (s *session) handleAuthChat(ctx context.Context, body []byte) bool {
 		s.publishHostedRoom(ctx, command.Arguments)
 		return true
 	}
+	if s.server.logger != nil && (command.Name == "rooms" || command.Name == "goto") {
+		admitted := s.admittedRoom.Load()
+		s.server.logger.Printf("[proxy-navigation] command=%s backend=%s capability=%t designated=%t expected=%q admitted=%t entry_committed=%t",
+			command.Name, s.backendClient.ID, s.backendClient.SupportsPlayerNavigation(), s.inDesignatedLobbyWorkflow(),
+			s.expectedRoom, admitted != nil, s.entryCommitted.Load())
+	}
 	if s.ownsRoomNavigation() &&
 		(localBuiltin || command.Source == "avalon") &&
 		(command.Name == "rooms" || command.Name == "goto") {
