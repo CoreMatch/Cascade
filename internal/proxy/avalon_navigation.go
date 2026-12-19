@@ -24,9 +24,12 @@ func (s *session) inDesignatedLobbyWorkflow() bool {
 		return false
 	}
 	// A session created by a room transfer keeps the lobby chooser capability
-	// even when its backend also serves the designated lobby. Its movement
-	// identity, rather than the current room code, distinguishes the two roles.
-	return s.movement == nil || s.movement.returnToLobby
+	// even when its backend also serves the designated lobby. The bound room is
+	// the current target; only an explicit return grants the lobby workflow.
+	if s.expectedRoom != "" && (s.movement == nil || !s.movement.returnToLobby) {
+		return false
+	}
+	return true
 }
 
 func (s *session) advanceAvalonNavigation(ctx context.Context, event, input string) {

@@ -177,8 +177,8 @@ func TestNavigationReturnsToDesignatedLobbyWithoutJumpPort(t *testing.T) {
 
 func TestRoomTransferDoesNotBecomeDesignatedLobbyWorkflow(t *testing.T) {
 	session := &session{
-		avalonLobby: true,
-		movement:    &transferRecord{returnToLobby: false},
+		avalonLobby: true, expectedRoom: "HOSTED",
+		movement: &transferRecord{returnToLobby: false},
 	}
 	if session.inDesignatedLobbyWorkflow() {
 		t.Fatal("a transfer into a room took over lobby creation workflow")
