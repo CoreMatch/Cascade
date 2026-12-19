@@ -19,7 +19,7 @@ func (s *session) advanceAvalonLobby(ctx context.Context, event, input string) {
 	}
 	switch action.Action {
 	case "create":
-		if s.server.hosted == nil || s.arenaAdmission != nil || step.Capacity != "available" {
+		if !s.hostedAvailable() || step.Capacity != "available" {
 			return
 		}
 		s.reply(action.Text)
@@ -77,8 +77,8 @@ func (s *session) avalonLobbyStep(ctx context.Context, event, input string) back
 	if event == "input" {
 		step.Prompt = s.avalonPrompt
 	}
-	if s.server.hosted != nil && s.arenaAdmission == nil {
-		manager, supported := s.server.selectHostedManager(ctx)
+	if s.hostedAvailable() {
+		manager, supported := s.server.selectHostedManager(ctx, s.arenaAdmission != nil)
 		if manager != nil {
 			step.Capacity = "available"
 		} else if supported {
@@ -102,8 +102,8 @@ func (s *session) avalonLobbyStep(ctx context.Context, event, input string) back
 			addListing(entry.Room)
 		}
 	}
-	if s.server.hosted != nil && s.arenaAdmission == nil {
-		for _, entry := range s.server.hosted.publicListings(ctx) {
+	if s.hostedAvailable() {
+		for _, entry := range s.hostedListings(ctx) {
 			addListing(entry)
 		}
 	}

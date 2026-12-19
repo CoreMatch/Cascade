@@ -1119,7 +1119,7 @@ func (s *session) jumpToRoom(ctx context.Context, host string, room backend.Jump
 		}
 		ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		defer cancel()
-		result, err := s.server.dispatchTransfer(ctx, s, transferKey{"", req.RequestID}, req, room, false)
+		result, err := s.server.dispatchTransfer(ctx, s, transferKey{"", req.RequestID}, req, transferDestination{JumpRoom: room})
 		return err == nil && result.State != "failed" && result.State != "expired"
 	}
 	if !s.claimEntry() {
@@ -1153,7 +1153,11 @@ func (s *session) roomRoutes() []backend.JumpRoom {
 	if !s.arenaVerified.Load() {
 		return routes
 	}
-	if !arenaBackendCompatible(s.server.cfg, s.backendClient.ID) {
+	backendID := s.backendClient.ID
+	if s.hostedEntry != nil {
+		backendID = s.hostedEntry.room.manager.ID
+	}
+	if !arenaBackendCompatible(s.server.cfg, backendID) {
 		return nil
 	}
 	routes = slices.DeleteFunc(routes, func(room backend.JumpRoom) bool {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/tls"
 	"encoding/json"
 	"io"
 	"log"
@@ -17,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"cascade/internal/auth"
 	"cascade/internal/backend"
 	"cascade/internal/config"
 	"cascade/internal/database"
@@ -310,6 +312,16 @@ func TestTransferCompletionIsRecordedBeforeNotificationAndOnlyOnce(t *testing.T)
 }
 
 func TestHostedCloseReturnsThroughExactDefaultLobby(t *testing.T) {
+	for _, enhanced := range []bool{false, true} {
+		name := "stock"
+		if enhanced {
+			name = "enhanced"
+		}
+		t.Run(name, func(t *testing.T) { exerciseHostedReturn(t, enhanced) })
+	}
+}
+
+func exerciseHostedReturn(t *testing.T, enhanced bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 7*time.Second)
 	defer cancel()
 	created := time.Now().UTC()
@@ -319,7 +331,7 @@ func TestHostedCloseReturnsThroughExactDefaultLobby(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(backend.Health{BackendID: "lobby", Status: "ready", ForwardedSession: "v1", AdmissionStatus: "v1"})
 		case r.URL.Path == "/v1/rooms":
 			_ = json.NewEncoder(w).Encode(backend.Snapshot{BackendID: "lobby", GeneratedAt: time.Now(),
-				ExactJumpRoomBinding: true, Rooms: []backend.Room{{Code: "L", CreatedAt: created, MaxPlayers: 10}}})
+				ExactJumpRoomBinding: true, Rooms: []backend.Room{{Code: "L", CreatedAt: created, MaxPlayers: 10, ChatDiscoverable: new(true)}}})
 		case strings.HasSuffix(r.URL.Path, "join-eligibility"):
 			_, _ = io.WriteString(w, `{"eligible":true}`)
 		default:
@@ -329,7 +341,8 @@ func TestHostedCloseReturnsThroughExactDefaultLobby(t *testing.T) {
 	t.Cleanup(control.Close)
 	cfg := config.Config{
 		GameListenAddr: ":5123", PublicGameHost: "lobby.example", DefaultBackendID: "lobby", HealthIntervalSec: 1,
-		Backends: []config.BackendConfig{{ID: "lobby", GameAddress: "127.0.0.1:5124", ControlURL: control.URL, TrustMode: "ip"}},
+		RWArena:  config.RWArenaConfig{Room: "L"},
+		Backends: []config.BackendConfig{{ID: "lobby", GameAddress: "127.0.0.1:5124", ControlURL: control.URL, TrustMode: "ip", RWArenaNativeServerUUID: "verified"}},
 	}
 	dir, err := backend.NewDirectory(cfg)
 	if err != nil {
@@ -337,7 +350,14 @@ func TestHostedCloseReturnsThroughExactDefaultLobby(t *testing.T) {
 	}
 	dir.Start(ctx)
 	s := &Server{cfg: cfg, directory: dir, rdb: &fakeAuthCache{uuid: "account", ok: true}}
-	waitUntil(t, 4*time.Second, func() bool { route, ok := s.normalLobbyReturn(); return ok && route.Backend.SupportsAdmissionStatus() })
+	s.arenaTLS = &tls.Config{}
+	s.armorialAPI = hostedProofService{}
+	s.arenaRollout.negotiating = true
+	s.arenaPorts = map[int]context.Context{5123: ctx}
+	waitUntil(t, 4*time.Second, func() bool {
+		route, ok := s.normalLobbyReturn()
+		return ok && route.Backend.SupportsAdmissionStatus()
+	})
 	if len(dir.JumpRooms("")) != 0 {
 		t.Fatal("fixture should have no advertised jump port")
 	}
@@ -350,6 +370,13 @@ func TestHostedCloseReturnsThroughExactDefaultLobby(t *testing.T) {
 		authenticated: true, haUserUUID: "account"}
 	room := "hosted-child-room"
 	source.admittedRoom.Store(&room)
+	const previous = "previous-socket"
+	var verification *arenaAdmission
+	if enhanced {
+		source.arenaAdmission = &arenaAdmission{attempt: auth.RWArenaAttempt{ID: previous}}
+		source.arenaVerified.Store(true)
+		verification = &arenaAdmission{transfer: true, previousAttempt: previous}
+	}
 	source.updateGuidanceIdentity()
 	done := make(chan struct{})
 	go func() { defer close(done); source.returnFromHostedRoom(ctx) }()
@@ -359,7 +386,10 @@ func TestHostedCloseReturnsThroughExactDefaultLobby(t *testing.T) {
 	}
 	<-done
 	selector := regexp.MustCompile(`~goto~_[A-Z2-7]{26}`).FindString(string(pkt.Body))
-	record := s.transfers.take(selector, 5123, nil)
+	if enhanced && s.transfers.take(selector, 5123, nil) != nil {
+		t.Fatal("stock connection consumed an Enhanced return")
+	}
+	record := s.transfers.take(selector, 5123, verification)
 	if record == nil || !record.returnToLobby || record.target.Code != "L" || !record.target.CreatedAt.Equal(created) {
 		t.Fatalf("closure ticket did not select the current lobby: %+v", record)
 	}

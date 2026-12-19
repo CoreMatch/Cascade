@@ -24,6 +24,7 @@ type transferKey struct {
 
 type transferRecord struct {
 	returnToLobby   bool
+	hosted          *hostedTicket
 	onCompleted     func(transfer.Receipt)
 	source          *session
 	request         transfer.Request
@@ -141,22 +142,33 @@ func (s *Server) RequestTransfer(ctx context.Context, grant transfer.Grant, req 
 	if !ok {
 		return transfer.Receipt{}, transfer.ErrUnavailable
 	}
-	return s.dispatchTransfer(ctx, source, key, req, target, false)
+	return s.dispatchTransfer(ctx, source, key, req, target)
 }
 
 func validTransferID(s string) bool {
 	return s != "" && len(s) <= 128 && !strings.ContainsAny(s, " \t\r\n/\\")
 }
 
-func (s *Server) lookupTransferTarget(source *session, req transfer.Request) (backend.JumpRoom, bool) {
+func (s *Server) lookupTransferTarget(source *session, req transfer.Request) (transferDestination, bool) {
 	for _, room := range source.roomRoutes() {
 		if room.Backend.ID == req.TargetBackendID && room.ExactBinding &&
 			(req.Room == nil || (strings.EqualFold(req.Room.Code, room.Code) &&
 				(req.Room.CreatedAt.IsZero() || req.Room.CreatedAt.Equal(room.CreatedAt)))) {
-			return room, true
+			return transferDestination{JumpRoom: room}, true
 		}
 	}
-	return backend.JumpRoom{}, false
+	if source.hostedAvailable() && source.backendClient.ID != req.TargetBackendID {
+		s.hosted.mu.Lock()
+		defer s.hosted.mu.Unlock()
+		for _, room := range s.hosted.rooms {
+			if room.active && room.id == req.TargetBackendID &&
+				(req.Room == nil || ((strings.EqualFold(req.Room.Code, room.code) || strings.EqualFold(req.Room.Code, room.route.RoomCode)) &&
+					(req.Room.CreatedAt.IsZero() || req.Room.CreatedAt.Equal(room.route.CreatedAt)))) {
+				return s.hostedDestination(&hostedTicket{room: room}), true
+			}
+		}
+	}
+	return transferDestination{}, false
 }
 
 func (t *transfers) retry(key transferKey, req transfer.Request) (transfer.Receipt, bool, bool) {
@@ -179,7 +191,15 @@ func sameTransferExtensions(a, b *transfer.Extensions) bool {
 	return a.Tournament != nil && b.Tournament != nil && *a.Tournament == *b.Tournament
 }
 
-func (s *Server) dispatchTransfer(ctx context.Context, source *session, key transferKey, req transfer.Request, target backend.JumpRoom, returnToLobby bool) (transfer.Receipt, error) {
+type transferDestination struct {
+	backend.JumpRoom
+	hosted        *hostedTicket
+	returnToLobby bool
+	entryClaimed  bool
+}
+
+func (s *Server) dispatchTransfer(ctx context.Context, source *session, key transferKey, req transfer.Request, destination transferDestination) (transfer.Receipt, error) {
+	target := destination.JumpRoom
 	if source.currentTransferIdentity() == nil || source.ended.Load() || source.admittedRoom.Load() == nil {
 		return transfer.Receipt{}, transfer.ErrDenied
 	}
@@ -193,20 +213,32 @@ func (s *Server) dispatchTransfer(ctx context.Context, source *session, key tran
 			return transfer.Receipt{}, transfer.ErrDenied
 		}
 	}
+	if !target.Backend.SupportsAdmissionStatus() ||
+		(req.Extensions != nil && !target.Backend.SupportsTournamentTransfer()) {
+		return transfer.Receipt{}, transfer.ErrUnavailable
+	}
 	probe, cancel := context.WithTimeout(ctx, time.Second)
-	eligible := target.Backend.SupportsAdmissionStatus() &&
-		(req.Extensions == nil || target.Backend.SupportsTournamentTransfer()) &&
-		target.Backend.RoomJoinEligible(probe, target.Room, source.playerID, source.playerName)
+	eligible := false
+	if destination.hosted != nil {
+		eligible = s.hostedTransferCurrent(probe, target, destination.hosted, source.arenaAdmission != nil)
+	} else {
+		eligible = target.Backend.RoomJoinEligible(probe, target.Room, source.playerID, source.playerName) &&
+			s.transferRouteCurrent(target)
+	}
 	cancel()
-	if !eligible || !s.transferRouteCurrent(target) || ctx.Err() != nil {
+	if !eligible || ctx.Err() != nil {
 		return transfer.Receipt{}, transfer.ErrUnavailable
 	}
 	identity := source.currentTransferIdentity()
 	if identity == nil || (req.LobbyArrivalRef != "" && !source.validLobbyArrival(req.LobbyArrivalRef, identity)) {
 		return transfer.Receipt{}, transfer.ErrDenied
 	}
+	var hosted *hostedTicket
+	if destination.hosted != nil {
+		hosted = &hostedTicket{room: destination.hosted.room, creator: destination.hosted.creator, playerID: source.playerID, accountID: identity.uuid}
+	}
 	record := &transferRecord{
-		request: req, target: target, source: source, returnToLobby: returnToLobby, playerID: source.playerID, accountID: identity.uuid,
+		request: req, target: target, source: source, hosted: hosted, returnToLobby: destination.returnToLobby, playerID: source.playerID, accountID: identity.uuid,
 		selector: transferPrefix + rand.Text(), expires: time.Now().Add(35 * time.Second),
 		receipt: transfer.Receipt{
 			RequestID: req.RequestID, SourceSessionID: req.SourceSessionID, TargetBackendID: target.Backend.ID,
@@ -216,14 +248,20 @@ func (s *Server) dispatchTransfer(ctx context.Context, source *session, key tran
 	if source.arenaAdmission != nil {
 		record.previousAttempt = source.arenaAdmission.attempt.ID
 	}
-	if key.principal != "" && s.plugins != nil {
+	if key.principal != "" || (record.hosted != nil && record.hosted.creator) {
 		record.onCompleted = func(receipt transfer.Receipt) {
-			s.plugins.EmitTransferCompleted(key.principal, receipt)
+			if record.hosted != nil && record.hosted.creator && receipt.State != "admitted" {
+				go s.hosted.closeRoom(record.hosted.room)
+			}
+			if key.principal != "" && s.plugins != nil {
+				s.plugins.EmitTransferCompleted(key.principal, receipt)
+			}
 		}
 	}
 	book := &s.transfers
 	book.mu.Lock()
-	if book.records[key] != nil || source.ended.Load() || source.guidanceIdentity.Load() != identity || !source.claimEntry() {
+	if book.records[key] != nil || source.ended.Load() || source.guidanceIdentity.Load() != identity ||
+		(!destination.entryClaimed && !source.claimEntry()) || (destination.entryClaimed && !source.entryCommitted.Load()) {
 		book.mu.Unlock()
 		if receipt, found, same := book.retry(key, req); found && same {
 			return receipt, nil
@@ -391,21 +429,31 @@ func (s *Server) normalLobbyReturn() (backend.JumpRoom, bool) {
 // returnFromHostedRoom uses an exact transfer whenever the source and lobby
 // support independent admission confirmation.
 func (s *session) returnFromHostedRoom(ctx context.Context) {
-	if !s.readAdmission || s.admittedRoom.Load() == nil {
+	if s.arenaAdmission == nil && (!s.readAdmission || s.admittedRoom.Load() == nil) {
 		_ = s.writeHostedReconnect(s.server.hosted.lobbyAddress)
 		return
 	}
-	target, ok := s.server.normalLobbyReturn()
+	var target backend.JumpRoom
+	var ok bool
+	if s.arenaAdmission != nil {
+		target, ok = s.server.arenaLobbyReturn()
+	} else {
+		target, ok = s.server.normalLobbyReturn()
+	}
 	if ok && target.Backend.SupportsAdmissionStatus() {
 		req := transfer.Request{RequestID: rand.Text(), SourceSessionID: s.sessionID, TargetBackendID: target.Backend.ID,
 			Room: &transfer.Room{Code: target.Code, CreatedAt: target.CreatedAt}}
-		receipt, err := s.server.dispatchTransfer(ctx, s, transferKey{"", req.RequestID}, req, target, true)
+		receipt, err := s.server.dispatchTransfer(ctx, s, transferKey{"", req.RequestID}, req, transferDestination{JumpRoom: target, returnToLobby: true})
 		if err == nil && receipt.State != "failed" && receipt.State != "expired" {
 			return
 		}
 	}
 	if !s.entryCommitted.Load() {
-		s.kick("Room closed. Reconnect to the lobby at " + s.server.hosted.lobbyAddress)
+		if s.arenaAdmission != nil {
+			s.kick("Room closed. Select the lobby again from the online list.")
+		} else {
+			s.kick("Room closed. Reconnect to the lobby at " + s.server.hosted.lobbyAddress)
+		}
 	}
 }
 

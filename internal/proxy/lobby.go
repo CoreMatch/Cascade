@@ -63,7 +63,7 @@ func (s *session) handleLobbyReply(ctx context.Context, body []byte) {
 		return
 	}
 	code := strings.TrimSpace(value)
-	if s.server.hosted != nil && s.arenaAdmission == nil && strings.EqualFold(code, "new") {
+	if s.hostedAvailable() && strings.EqualFold(code, "new") {
 		if !s.createHostedRoom(ctx, true) {
 			s.showLobbyRooms(ctx, false)
 		}
@@ -83,7 +83,7 @@ func (s *session) handleLobbyReply(ctx context.Context, body []byte) {
 }
 
 func (s *session) joinLobbyRoom(ctx context.Context, code string) bool {
-	if s.server.hosted != nil && s.arenaAdmission == nil && s.joinHostedRoom(ctx, code) {
+	if s.hostedAvailable() && s.joinHostedRoom(ctx, code) {
 		return true
 	}
 	for _, route := range s.roomRoutes() {
@@ -130,9 +130,9 @@ func (s *session) showLobbyRooms(ctx context.Context, unavailable bool) {
 			listings = append(listings, fmt.Sprintf("%s  %s  %d/%d", room.Code, title, room.Players, room.MaxPlayers))
 		}
 	}
-	hosted := s.server.hosted != nil && s.arenaAdmission == nil
+	hosted := s.hostedAvailable()
 	if hosted {
-		for _, room := range s.server.hosted.publicListings(ctx) {
+		for _, room := range s.hostedListings(ctx) {
 			listings = append(listings, fmt.Sprintf("%s  %s  %d/%d", room.Code, room.Title, room.Players, room.MaxPlayers))
 		}
 	}
@@ -147,7 +147,7 @@ func (s *session) showLobbyRooms(ctx context.Context, unavailable bool) {
 		message = append(message, i18n.T(s.locale, "lobby.room_unavailable"))
 	}
 	if hosted {
-		manager, supported := s.server.selectHostedManager(ctx)
+		manager, supported := s.server.selectHostedManager(ctx, s.arenaAdmission != nil)
 		if manager != nil {
 			message = append(message, i18n.T(s.locale, "hosted.new"))
 		} else if supported {

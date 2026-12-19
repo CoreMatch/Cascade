@@ -74,7 +74,7 @@ func TestHostedHandoffRequiresOneTimeTicketAndCreatorAdmission(t *testing.T) {
 	if !regexp.MustCompile(`^[A-Z][0-9]{4}$`).MatchString(room.code) {
 		t.Fatalf("invalid hosted room code %q", room.code)
 	}
-	if len(hosted.publicListings(ctx)) != 0 {
+	if len(hosted.publicListingsFiltered(ctx, func(*hostedRoom) bool { return true })) != 0 {
 		t.Fatal("a newly reserved room appeared in public listings")
 	}
 	guest := &session{server: server, playerID: "guest", haUserUUID: "guest-account", lobbyRoomChooser: true, writeMu: new(sync.Mutex), locale: "en"}
@@ -112,7 +112,7 @@ func TestHostedHandoffRequiresOneTimeTicketAndCreatorAdmission(t *testing.T) {
 		}
 		<-done
 	}
-	if listings := hosted.publicListings(ctx); len(listings) != 1 || listings[0].Code != room.code {
+	if listings := hosted.publicListingsFiltered(ctx, func(*hostedRoom) bool { return true }); len(listings) != 1 || listings[0].Code != room.code {
 		t.Fatalf("published room missing from directory: %v", listings)
 	}
 	guestPeer, guestConn := net.Pipe()
@@ -131,11 +131,11 @@ func TestHostedHandoffRequiresOneTimeTicketAndCreatorAdmission(t *testing.T) {
 	managerMu.Lock()
 	listed = false
 	managerMu.Unlock()
-	if listings := hosted.publicListings(ctx); len(listings) != 0 {
+	if listings := hosted.publicListingsFiltered(ctx, func(*hostedRoom) bool { return true }); len(listings) != 0 {
 		t.Fatalf("Cascade retained a listing withdrawn by the manager: %v", listings)
 	}
 	hosted.closeRoom(room)
-	if listings := hosted.publicListings(ctx); len(listings) != 0 || !room.closed() || guest.joinHostedRoom(ctx, room.code) {
+	if listings := hosted.publicListingsFiltered(ctx, func(*hostedRoom) bool { return true }); len(listings) != 0 || !room.closed() || guest.joinHostedRoom(ctx, room.code) {
 		t.Fatal("closed hosted room is still available")
 	}
 }
@@ -169,7 +169,7 @@ func TestHostedManagerSelectionSkipsFullDefault(t *testing.T) {
 	waitUntil(t, 4*time.Second, func() bool {
 		return dir.BackendHealthy("lobby") && dir.BackendHealthy("second")
 	})
-	selected, supported := (&Server{directory: dir}).selectHostedManager(ctx)
+	selected, supported := (&Server{directory: dir}).selectHostedManager(ctx, false)
 	if !supported || selected == nil || selected.ID != "second" {
 		t.Fatalf("expected the second manager with free capacity, got %v (supported=%t)", selected, supported)
 	}

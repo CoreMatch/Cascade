@@ -453,7 +453,19 @@ func (s *Server) handleRoutedConnectionWithArena(ctx context.Context, clientConn
 		}
 		defer func() { s.transfers.finish(movement, "failed", "destination_not_admitted") }()
 		room := movement.target
-		if (forcedBackendID != "" && forcedBackendID != room.Backend.ID) || !s.transferRouteCurrent(room) {
+		hostedEntry = movement.hosted
+		current := false
+		if hostedEntry != nil {
+			if hostedEntry.creator {
+				defer s.hosted.closeRoom(hostedEntry.room)
+			}
+			probe, cancel := context.WithTimeout(ctx, time.Second)
+			current = forcedBackendID == "" && s.hostedTransferCurrent(probe, room, hostedEntry, arena != nil)
+			cancel()
+		} else {
+			current = (forcedBackendID == "" || forcedBackendID == room.Backend.ID) && s.transferRouteCurrent(room)
+		}
+		if !current {
 			s.sendKick(clientConn, "This transfer is unavailable")
 			return
 		}
@@ -569,7 +581,11 @@ func (s *Server) handleRoutedConnectionWithArena(ctx context.Context, clientConn
 	var arenaServerUUID string
 	if arena != nil {
 		arenaServerUUID = arenaNativeServerUUID(s.cfg)
-		if (arena.transfer || arenaServerUUID != "") && !arenaBackendCompatible(s.cfg, upstream.ID) {
+		backendID := upstream.ID
+		if hostedEntry != nil {
+			backendID = hostedEntry.room.manager.ID
+		}
+		if (arena.transfer || arenaServerUUID != "") && !arenaBackendCompatible(s.cfg, backendID) {
 			s.sendKick(clientConn, "Enhanced room is unavailable")
 			return
 		}

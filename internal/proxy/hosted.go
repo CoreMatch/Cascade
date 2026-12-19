@@ -8,6 +8,7 @@ import (
 	"math/big"
 	"net"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"cascade/internal/config"
 	"cascade/internal/i18n"
 	"cascade/internal/protocol"
+	"cascade/internal/transfer"
 )
 
 const hostedSelectorPrefix = "~hosted~"
@@ -120,7 +122,7 @@ func (h *hostedLobby) useTicket(key string) *hostedTicket {
 
 // selectHostedManager only considers managers whose child loopback addresses
 // are reachable from Cascade. A remote manager needs a registered child route.
-func (s *Server) selectHostedManager(ctx context.Context) (*backend.Client, bool) {
+func (s *Server) selectHostedManager(ctx context.Context, enhanced bool) (*backend.Client, bool) {
 	probe, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
 	managers := s.directory.HealthyBackends()
@@ -132,6 +134,9 @@ func (s *Server) selectHostedManager(ctx context.Context) (*backend.Client, bool
 	results := make(chan result, len(managers))
 	pending := 0
 	for i, manager := range managers {
+		if enhanced && !arenaBackendCompatible(s.cfg, manager.ID) {
+			continue
+		}
 		control, err := url.Parse(manager.ControlURL)
 		if err != nil || !loopbackEndpoint(control.Host) || !loopbackEndpoint(manager.GameAddress) {
 			continue
@@ -177,7 +182,10 @@ func (s *Server) selectHostedManager(ctx context.Context) (*backend.Client, bool
 }
 
 func (s *session) createHostedRoom(ctx context.Context, announce bool) bool {
-	manager, _ := s.server.selectHostedManager(ctx)
+	if !s.hostedAvailable() {
+		return false
+	}
+	manager, _ := s.server.selectHostedManager(ctx, s.arenaAdmission != nil)
 	if manager == nil || !s.claimEntry() {
 		return false
 	}
@@ -189,7 +197,7 @@ func (s *session) createHostedRoom(ctx context.Context, announce bool) bool {
 	room, err := s.reserveHostedRoom(startupCtx, manager)
 	if err == nil {
 		if s.authCacheCurrent() {
-			if s.redirectToHosted(room, true) {
+			if s.dispatchHostedEntry(startupCtx, room, true) {
 				return true
 			}
 		}
@@ -281,6 +289,9 @@ func loopbackEndpoint(address string) bool {
 }
 
 func (s *session) joinHostedRoom(ctx context.Context, code string) bool {
+	if !s.hostedAvailable() {
+		return false
+	}
 	h := s.server.hosted
 	h.mu.Lock()
 	room := h.rooms[strings.ToUpper(code)]
@@ -295,11 +306,73 @@ func (s *session) joinHostedRoom(ctx context.Context, code string) bool {
 	if !eligible || !s.claimEntry() {
 		return false
 	}
-	if s.redirectToHosted(room, false) {
+	if s.dispatchHostedEntry(ctx, room, false) {
 		return true
 	}
 	s.entryCommitted.Store(false)
 	return false
+}
+
+func (s *session) hostedAvailable() bool {
+	return s.server.hosted != nil && (s.arenaAdmission == nil || s.server.enhancedHostedPort() != 0)
+}
+
+func (s *Server) enhancedHostedPort() int {
+	port := arenaMainTransferPort(s.cfg)
+	ports, ready := s.liveArenaTransferPorts()
+	if ready && slices.Contains(ports, port) {
+		return port
+	}
+	return 0
+}
+
+func (s *session) dispatchHostedEntry(ctx context.Context, room *hostedRoom, creator bool) bool {
+	enhanced := s.arenaAdmission != nil
+	if !enhanced && (!s.readAdmission || !room.client.SupportsAdmissionStatus() || !room.managedVisibility) {
+		return s.redirectToHosted(room, creator)
+	}
+	destination := s.server.hostedDestination(&hostedTicket{room: room, creator: creator})
+	destination.entryClaimed = true
+	req := transfer.Request{RequestID: rand.Text(), SourceSessionID: s.sessionID, TargetBackendID: room.client.ID,
+		Room: &transfer.Room{Code: destination.Code, CreatedAt: destination.CreatedAt}}
+	receipt, err := s.server.dispatchTransfer(ctx, s, transferKey{"", req.RequestID}, req, destination)
+	return err == nil && receipt.State != "failed" && receipt.State != "expired"
+}
+
+func (s *Server) hostedDestination(ticket *hostedTicket) transferDestination {
+	_, portText, _ := net.SplitHostPort(s.hosted.lobbyAddress)
+	port, _ := strconv.Atoi(portText)
+	room := ticket.room
+	return transferDestination{
+		JumpRoom: backend.JumpRoom{
+			Backend: room.client, Port: port, ExactBinding: true,
+			Room: backend.Room{Code: room.route.RoomCode, CreatedAt: room.route.CreatedAt},
+		},
+		hosted: ticket,
+	}
+}
+
+func (s *Server) hostedTransferCurrent(ctx context.Context, target backend.JumpRoom, ticket *hostedTicket, enhanced bool) bool {
+	room := ticket.room
+	if !room.managedVisibility || !target.Backend.SupportsAdmissionStatus() || !target.ExactBinding ||
+		target.Backend != room.client || target.Code != room.route.RoomCode || !target.CreatedAt.Equal(room.route.CreatedAt) {
+		return false
+	}
+	if enhanced && (target.Port != s.enhancedHostedPort() || !arenaBackendCompatible(s.cfg, room.manager.ID)) {
+		return false
+	}
+	state := "active"
+	if ticket.creator {
+		state = "ready"
+	}
+	if !room.checkReservation(ctx, state, false) {
+		return false
+	}
+	if ticket.creator {
+		return true
+	}
+	_, joinable := room.joinable(ctx)
+	return joinable
 }
 
 func (s *session) redirectToHosted(room *hostedRoom, creator bool) bool {
@@ -377,11 +450,18 @@ func (s *session) publishHostedRoom(ctx context.Context, args string) {
 	}
 }
 
-func (h *hostedLobby) publicListings(ctx context.Context) []backend.Room {
+func (s *session) hostedListings(ctx context.Context) []backend.Room {
+	return s.server.hosted.publicListingsFiltered(ctx, func(room *hostedRoom) bool {
+		return s.arenaAdmission == nil || (room.managedVisibility && room.client.SupportsAdmissionStatus() &&
+			arenaBackendCompatible(s.server.cfg, room.manager.ID))
+	})
+}
+
+func (h *hostedLobby) publicListingsFiltered(ctx context.Context, include func(*hostedRoom) bool) []backend.Room {
 	h.mu.Lock()
 	var rooms []*hostedRoom
 	for _, room := range h.rooms {
-		if room.active && (room.managedVisibility || room.public) {
+		if room.active && (room.managedVisibility || room.public) && include(room) {
 			rooms = append(rooms, room)
 		}
 	}
