@@ -34,6 +34,17 @@ func (c *Client) SupportsLobbyWorkflow() bool { return c.lobbyWorkflow.Load() }
 // navigation commands even when attached to an admitted room.
 func (c *Client) SupportsPlayerNavigation() bool { return c.playerNavigation.Load() }
 
+// InheritHostedPlayerNavigation carries the manager's negotiated capability to
+// a child launched by that manager. The child comes from the same deployment;
+// its one-shot readiness probe may precede the manager's rolling capability
+// update. Without this, hosted room commands fall back to Cascade's legacy
+// chooser.
+func (c *Client) InheritHostedPlayerNavigation(manager *Client) {
+	if manager != nil && manager.SupportsPlayerNavigation() {
+		c.playerNavigation.Store(true)
+	}
+}
+
 func (c *Client) SupportsHostedWorkflow() bool { return c.hostedWorkflow.Load() }
 
 func (c *Client) LobbyStep(ctx context.Context, sessionID string, step LobbyStep) (LobbyAction, error) {

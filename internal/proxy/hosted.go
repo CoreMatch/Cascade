@@ -317,17 +317,24 @@ func localHostedManager(manager *backend.Client) bool {
 }
 
 func (s *Server) hostedClient(manager *backend.Client, route backend.HostedRoom) (*backend.Client, error) {
+	var client *backend.Client
+	var err error
 	if manager.SupportsHostedTunnel() {
-		return manager.NewTunneledHostedClient(route, s.cfg.CommandCutover)
+		client, err = manager.NewTunneledHostedClient(route, s.cfg.CommandCutover)
+	} else {
+		control, parseErr := url.Parse(route.ControlURL)
+		if parseErr != nil || !localHostedManager(manager) || control.Scheme != "http" || control.User != nil || control.Path != "" ||
+			control.RawQuery != "" || control.Fragment != "" || !loopbackEndpoint(control.Host) || !loopbackEndpoint(route.GameAddress) {
+			return nil, errors.New("invalid hosted room endpoints")
+		}
+		client, err = backend.NewHostedClient(route, s.cfg.CommandCutover)
 	}
-	control, err := url.Parse(route.ControlURL)
-	if !localHostedManager(manager) || err != nil || control.Scheme != "http" || control.User != nil || control.Path != "" ||
-		control.RawQuery != "" || control.Fragment != "" || !loopbackEndpoint(control.Host) || !loopbackEndpoint(route.GameAddress) {
-		return nil, errors.New("invalid hosted room endpoints")
+	if err != nil {
+		return nil, err
 	}
-	return backend.NewHostedClient(route, s.cfg.CommandCutover)
+	client.InheritHostedPlayerNavigation(manager)
+	return client, nil
 }
-
 func loopbackEndpoint(address string) bool {
 	host, portText, err := net.SplitHostPort(address)
 	port, portErr := strconv.ParseUint(portText, 10, 16)
