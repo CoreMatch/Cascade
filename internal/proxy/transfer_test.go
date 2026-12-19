@@ -478,3 +478,15 @@ func exerciseHostedReturn(t *testing.T, enhanced bool) {
 		t.Fatalf("closure ticket did not select the current lobby: %+v", record)
 	}
 }
+
+func TestCommittedOutgoingTransferSuppressesHostedReturnLoop(t *testing.T) {
+	session := &session{hostedEntry: &hostedTicket{room: &hostedRoom{}}}
+	session.bound.Store(true)
+	if !session.shouldReturnFromHostedRoom(true, true) {
+		t.Fatal("closed hosted room did not retain its lobby return")
+	}
+	session.entryCommitted.Store(true)
+	if session.shouldReturnFromHostedRoom(true, true) {
+		t.Fatal("closed source generated a second redirect after its transfer committed")
+	}
+}

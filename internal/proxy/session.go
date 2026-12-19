@@ -112,8 +112,7 @@ func (s *session) run(ctx context.Context) {
 			}
 		}
 	}
-	if returnToLobby && s.hostedEntry != nil && s.bound.Load() && ctx.Err() == nil &&
-		(s.movement == nil || s.admittedRoom.Load() != nil) {
+	if s.shouldReturnFromHostedRoom(returnToLobby, ctx.Err() == nil) {
 		returnCtx, finishReturn := context.WithTimeout(ctx, 3*time.Second)
 		s.returnFromHostedRoom(returnCtx)
 		finishReturn()
@@ -123,6 +122,15 @@ func (s *session) run(ctx context.Context) {
 	cancel()
 	_ = s.client.Close()
 	_ = s.backend.Close()
+}
+
+// shouldReturnFromHostedRoom rejects an automatic return after this session
+// has already committed to an outgoing transfer. The backend may close first
+// while the player handles the native disconnect, but the new session owns
+// the return and a second redirect would form a loop.
+func (s *session) shouldReturnFromHostedRoom(returnToLobby, active bool) bool {
+	return returnToLobby && active && s.hostedEntry != nil && s.bound.Load() &&
+		!s.entryCommitted.Load() && (s.movement == nil || s.admittedRoom.Load() != nil)
 }
 
 func (s *session) clientToBackend(ctx context.Context) error {
