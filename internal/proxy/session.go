@@ -1176,11 +1176,11 @@ func (s *session) roomRoutes() []backend.JumpRoom {
 	if !s.arenaVerified.Load() {
 		return routes
 	}
-	backendID := s.backendClient.ID
+	compatible := arenaBackendCompatible(s.server.cfg, s.backendClient.ID)
 	if s.hostedEntry != nil {
-		backendID = s.hostedEntry.room.manager.ID
+		compatible = s.server.enhancedHostedIdentity(s.hostedEntry.room)
 	}
-	if !arenaBackendCompatible(s.server.cfg, backendID) {
+	if !compatible {
 		return nil
 	}
 	routes = slices.DeleteFunc(routes, func(room backend.JumpRoom) bool {

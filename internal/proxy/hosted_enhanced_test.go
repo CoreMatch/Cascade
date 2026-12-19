@@ -84,11 +84,11 @@ func TestEnhancedHostedEntryBindsPreviousProofAndRoomGeneration(t *testing.T) {
 		case http.MethodDelete:
 			w.WriteHeader(http.StatusNoContent)
 		default:
-			_ = json.NewEncoder(w).Encode(backend.HostedReservation{ID: childID, State: "ready", Room: &route, Listed: new(bool)})
+			_ = json.NewEncoder(w).Encode(backend.HostedReservation{ID: childID, State: "ready", Room: &route, Listed: new(bool), NativeServerUUID: uuid})
 		}
 	}))
 	defer managerControl.Close()
-	manager, err := backend.NewClient(config.BackendConfig{ID: "lobby", ControlURL: managerControl.URL, GameAddress: childGame.Addr().String(), TrustMode: "ip"}, "", "", "")
+	manager, err := backend.NewClient(config.BackendConfig{ID: "secondary-manager", ControlURL: managerControl.URL, GameAddress: childGame.Addr().String(), TrustMode: "ip"}, "", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,8 +102,11 @@ func TestEnhancedHostedEntryBindsPreviousProofAndRoomGeneration(t *testing.T) {
 	cfg := config.Config{
 		GameListenAddr: main.Addr().String(), PublicGameHost: "lobby.example.invalid", DefaultBackendID: "lobby",
 		LobbyRoomChooser: true, RequireChatSignIn: true, PendingSessionTimeoutSec: 3, RegisterTimeoutSec: 5,
-		RWArena:  config.RWArenaConfig{Lobby: "main", ArmorialIssuer: "fixture", Deployment: "deployment"},
-		Backends: []config.BackendConfig{{ID: manager.ID, RWArenaNativeServerUUID: uuid}},
+		RWArena: config.RWArenaConfig{Lobby: "main", ArmorialIssuer: "fixture", Deployment: "deployment"},
+		Backends: []config.BackendConfig{
+			{ID: "lobby", RWArenaNativeServerUUID: uuid},
+			{ID: manager.ID, RWArenaNativeServerUUID: "manager-server"},
+		},
 	}
 	hosted, err := newHostedLobby(cfg)
 	if err != nil {
@@ -123,7 +126,7 @@ func TestEnhancedHostedEntryBindsPreviousProofAndRoomGeneration(t *testing.T) {
 	defer func() { cancel(); _ = main.Close(); <-wait }()
 	waitUntil(t, time.Second, func() bool { return server.enhancedHostedPort() == port })
 
-	room := &hostedRoom{code: "A1000", id: childID, route: route, client: child, manager: manager, managedVisibility: true, done: make(chan struct{})}
+	room := &hostedRoom{code: "A1000", id: childID, route: route, client: child, manager: manager, nativeServerUUID: uuid, managedVisibility: true, done: make(chan struct{})}
 	hosted.rooms[room.code] = room
 	const previous = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 	playerID := armorialPlayerID(server.armorialKey, cfg.RWArena.ArmorialIssuer, cfg.RWArena.Deployment, proofs.profile.ID)
