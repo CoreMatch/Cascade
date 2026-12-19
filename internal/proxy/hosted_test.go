@@ -263,3 +263,36 @@ func TestHostedManagerSelectionSkipsFullDefault(t *testing.T) {
 		t.Fatalf("expected the second manager with free capacity, got %v (supported=%t)", selected, supported)
 	}
 }
+
+func TestHostedNativeDisconnectEndsSessionWithClientSocketOpen(t *testing.T) {
+	client, ingress := net.Pipe()
+	egress, avalon := net.Pipe()
+	t.Cleanup(func() {
+		_ = client.Close()
+		_ = ingress.Close()
+		_ = egress.Close()
+		_ = avalon.Close()
+	})
+	_ = client.SetWriteDeadline(time.Now().Add(time.Second))
+	_ = avalon.SetReadDeadline(time.Now().Add(time.Second))
+	s := &session{server: &Server{}, client: ingress, backend: egress, hostedEntry: &hostedTicket{creator: true}}
+	s.bound.Store(true)
+	done := make(chan error, 1)
+	go func() { done <- s.clientToBackend(t.Context()) }()
+	packet := protocol.NewWriter()
+	_ = packet.String("leaving")
+	if err := protocol.WritePacket(client, packet.Packet(protocol.TypeDisconnect)); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := protocol.ReadPacket(avalon); err != nil || got.Type != protocol.TypeDisconnect {
+		t.Fatalf("Avalon did not receive the native disconnect: packet %d, error %v", got.Type, err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("hosted session waited for TCP EOF after receiving a native disconnect")
+	}
+}

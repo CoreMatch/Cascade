@@ -5,6 +5,7 @@ package protocol
 // entry 0004: byte passthrough), so they are not named here.
 const (
 	TypeRegisterPlayer = 110
+	TypeDisconnect     = 111
 	// TypeRelayServerType asks the vanilla game client to open its native
 	// single-field input dialog. The client replies with type 118.
 	TypeRelayServerType      = 117

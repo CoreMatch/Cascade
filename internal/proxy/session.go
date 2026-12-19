@@ -183,6 +183,12 @@ func (s *session) clientToBackend(ctx context.Context) error {
 		} else if !s.bound.Load() {
 			return errors.New("client sent game data before identity binding")
 		}
+		if packet.Type == protocol.TypeDisconnect && s.hostedEntry != nil {
+			// A native client may leave its socket open after declaring that it has left.
+			// Stop the hosted session promptly so a departing creator closes the room.
+			_ = s.backend.SetWriteDeadline(time.Now().Add(time.Second))
+			return writeFull(s.backend, raw)
+		}
 		if packet.Type == protocol.TypeRelayServerTypeReply || packet.Type == protocol.TypeChatReceive {
 			var handled bool
 			if packet.Type == protocol.TypeRelayServerTypeReply && s.forwarded != nil {
