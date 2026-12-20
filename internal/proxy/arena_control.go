@@ -560,12 +560,6 @@ func (s *Server) handleRWConnectionV3(
 			return nil, false
 		}
 	}
-	if registered.Destination == "" || registered.Generation == "" {
-		// Gyllir 0.8.x does not yet return the exact destination identity for
-		// entry routing; fail closed instead of guessing a backend.
-		sendError("rw_dependency_unavailable")
-		return nil, false
-	}
 	destination, ok := s.gyllir.destination(registered.Destination)
 	if !ok || destination.Generation != registered.Generation ||
 		!strings.EqualFold(destination.Host, strings.TrimSpace(cfg.PublicGameHost)) ||

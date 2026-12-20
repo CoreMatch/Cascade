@@ -225,9 +225,15 @@ type GyllirDestinationAttemptInput struct {
 }
 
 type GyllirDestinationAttemptResult struct {
-	Expires     time.Time `json:"expires_at"`
-	Destination string    `json:"destination_id,omitempty"`
-	Generation  string    `json:"generation,omitempty"`
+	Expires           time.Time `json:"expires_at"`
+	Destination       string    `json:"destination_id"`
+	Generation        string    `json:"generation"`
+	PublicEntry       string    `json:"public_entry_id"`
+	Host              string    `json:"host"`
+	Port              int       `json:"port"`
+	Mode              string    `json:"mode"`
+	Build             int       `json:"build"`
+	TransportRevision int       `json:"transport_revision"`
 }
 
 type GyllirDestinationProof struct {
@@ -344,9 +350,10 @@ func (c *RWGyllirClient) RegisterDestinationAttempt(ctx context.Context, input G
 		return out, err
 	}
 	if !decodeArmorialData(body, &out) || !out.Expires.After(time.Now()) ||
-		(out.Destination != "" && (!rwDestinationID.MatchString(out.Destination) ||
-			out.Generation == "" || len(out.Generation) > 128)) ||
-		(out.Destination == "" && out.Generation != "") {
+		!rwDestinationID.MatchString(out.Destination) || out.Generation == "" || len(out.Generation) > 128 ||
+		out.PublicEntry == "" || len(out.PublicEntry) > 64 || out.PublicEntry != input.PublicEntry ||
+		out.Host == "" || out.Host != input.Host || out.Port < 1 || out.Port > 65535 ||
+		out.Mode != input.Mode || out.Build != input.Build || out.TransportRevision != 3 {
 		return GyllirDestinationAttemptResult{}, ErrRWArenaUnavailable
 	}
 	return out, nil
