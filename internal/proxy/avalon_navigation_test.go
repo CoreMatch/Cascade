@@ -175,6 +175,10 @@ func TestNavigationReturnsToDesignatedLobbyWithoutJumpPort(t *testing.T) {
 }
 
 func TestRoomTransferDoesNotBecomeDesignatedLobbyWorkflow(t *testing.T) {
+	initial := &session{avalonLobby: true, expectedRoom: "GW01", initialLobby: true}
+	if !initial.inDesignatedLobbyWorkflow() {
+		t.Fatal("an initial designated-lobby entry lost the hosted chooser workflow")
+	}
 	session := &session{
 		avalonLobby: true, expectedRoom: "HOSTED",
 		movement: &transferRecord{returnToLobby: false},
