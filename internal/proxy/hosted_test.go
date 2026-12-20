@@ -229,6 +229,18 @@ func exerciseHostedHandoff(t *testing.T, invitations *fixtureInvitations) {
 	}
 }
 
+func TestDirectHostedSelectionTracksRoomWithoutTransferTicket(t *testing.T) {
+	room := &hostedRoom{done: make(chan struct{})}
+	session := &session{hostedTarget: room}
+	session.bound.Store(true)
+	if session.activeHostedRoom() != room {
+		t.Fatal("direct hosted selection lost its active room")
+	}
+	if !session.shouldReturnFromHostedRoom(true, true) {
+		t.Fatal("direct hosted selection did not qualify for return to lobby")
+	}
+}
+
 func TestHostedManagerSelectionSkipsFullDefault(t *testing.T) {
 	manager := func(id string, capacity int) config.BackendConfig {
 		t.Helper()

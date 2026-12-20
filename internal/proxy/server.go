@@ -751,7 +751,7 @@ func (s *Server) handleRoutedConnectionWithArena(ctx context.Context, clientConn
 		backendClient: upstream, sessionID: sessionID, expectedRoom: expectedRoom, expectedRoomCreatedAt: expectedRoomCreatedAt, publicationIngress: ingress,
 		writeMu: &sync.Mutex{}, lobbyRoomChooser: lobbyRoomChooser, initialLobby: initialLobby,
 		readAdmission: upstream.SupportsAdmissionStatus(),
-		hostedEntry:   hostedEntry, arenaAdmission: arena, arenaServerUUID: arenaServerUUID, movement: movement,
+		hostedEntry:   hostedEntry, hostedTarget: routedHostedRoom, arenaAdmission: arena, arenaServerUUID: arenaServerUUID, movement: movement,
 		invitationCapability: invitationCapability,
 	}
 	if s.gyllir != nil {
@@ -790,7 +790,7 @@ func gyllirAdmissionDestination(arena *arenaAdmission) *gyllirDestination {
 }
 
 func usesGyllirAdmissionDestination(arena *arenaAdmission, query string) bool {
-	if arena == nil || !arena.v3 || arena.destination == nil {
+	if gyllirAdmissionDestination(arena) == nil {
 		return false
 	}
 	// A v3 transfer carries a one-time server-side transfer selector and must

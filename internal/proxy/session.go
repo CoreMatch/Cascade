@@ -41,6 +41,7 @@ type session struct {
 	expectedRoomCreatedAt    time.Time
 	publicationIngress       *publicationIngress
 	hostedEntry              *hostedTicket
+	hostedTarget             *hostedRoom
 	arenaAdmission           *arenaAdmission
 	nativePlayerID           string
 	arenaServerUUID          string
@@ -98,8 +99,8 @@ func (s *session) run(ctx context.Context) {
 	done := false
 	var firstErr error
 	var hostedClosing <-chan struct{}
-	if s.hostedEntry != nil {
-		hostedClosing = s.hostedEntry.room.done
+	if room := s.activeHostedRoom(); room != nil {
+		hostedClosing = room.done
 	}
 	for !done {
 		select {
@@ -113,7 +114,7 @@ func (s *session) run(ctx context.Context) {
 			returnToLobby = stream.backend
 			done = true
 		case <-healthTicker.C:
-			if s.hostedEntry == nil && !s.server.directory.BackendHealthy(s.backendClient.ID) {
+			if s.activeHostedRoom() == nil && !s.server.directory.BackendHealthy(s.backendClient.ID) {
 				s.kick("Backend unavailable")
 				done = true
 			}
@@ -135,8 +136,15 @@ func (s *session) run(ctx context.Context) {
 // has already committed to an outgoing transfer. The backend may close first
 // while the player handles the native disconnect, but the new session owns
 // the return and a second redirect would form a loop.
+func (s *session) activeHostedRoom() *hostedRoom {
+	if s.hostedEntry != nil && s.hostedEntry.room != nil {
+		return s.hostedEntry.room
+	}
+	return s.hostedTarget
+}
+
 func (s *session) shouldReturnFromHostedRoom(returnToLobby, active bool) bool {
-	return returnToLobby && active && s.hostedEntry != nil && s.bound.Load() &&
+	return returnToLobby && active && s.activeHostedRoom() != nil && s.bound.Load() &&
 		!s.entryCommitted.Load() && (s.movement == nil || s.admittedRoom.Load() != nil)
 }
 
@@ -208,7 +216,7 @@ func (s *session) clientToBackend(ctx context.Context) error {
 		} else if !s.bound.Load() {
 			return errors.New("client sent game data before identity binding")
 		}
-		if packet.Type == protocol.TypeDisconnect && s.hostedEntry != nil {
+		if packet.Type == protocol.TypeDisconnect && s.activeHostedRoom() != nil {
 			// A native client may leave its socket open after declaring that it has left.
 			// Stop the hosted session promptly so a departing creator closes the room.
 			_ = s.backend.SetWriteDeadline(time.Now().Add(time.Second))
@@ -307,8 +315,8 @@ func (s *session) backendToClient(ctx context.Context) error {
 }
 
 func (s *session) expectedNativeServerUUID() string {
-	if s.hostedEntry != nil && s.hostedEntry.room.nativeServerUUID != "" {
-		return s.hostedEntry.room.nativeServerUUID
+	if room := s.activeHostedRoom(); room != nil && room.nativeServerUUID != "" {
+		return room.nativeServerUUID
 	}
 	return s.arenaServerUUID
 }
@@ -467,7 +475,7 @@ func (s *session) logSessionEnd(err error) {
 	if s.arenaAdmission != nil {
 		s.server.logger.Printf("[arena] session ended: session=%s backend=%s registered=%t",
 			s.sessionID, s.backendClient.ID, s.bound.Load())
-		if s.hostedEntry != nil {
+		if s.activeHostedRoom() != nil {
 			s.hostedLog("hosted session ended: backend=%s bound=%t uuid_verified=%t", s.backendClient.ID, s.bound.Load(), s.nativeServerUUIDVerified.Load())
 		}
 		return
@@ -1243,8 +1251,8 @@ func (s *session) roomRoutes() []backend.JumpRoom {
 		return routes
 	}
 	compatible := arenaBackendCompatible(s.server.cfg, s.backendClient.ID)
-	if s.hostedEntry != nil {
-		compatible = s.server.enhancedHostedIdentity(s.hostedEntry.room)
+	if room := s.activeHostedRoom(); room != nil {
+		compatible = s.server.enhancedHostedIdentity(room)
 	}
 	if !compatible {
 		return nil
