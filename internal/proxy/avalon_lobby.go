@@ -83,7 +83,12 @@ func (s *session) avalonLobbyStep(ctx context.Context, event, input string) back
 			step.Capacity = "available"
 		} else if supported {
 			step.Capacity = "full"
+			s.hostedLog("lobby step: hosted capacity full event=%s", event)
+		} else {
+			s.hostedLog("lobby step: hosted manager unavailable event=%s", event)
 		}
+	} else {
+		s.hostedLog("lobby step: hosted disabled for session event=%s enhanced_port=%d", event, s.server.enhancedHostedPort())
 	}
 	addListing := func(room backend.Room) {
 		if len(step.Rooms) >= 256 || room.Code == "" || len(room.Code) > 128 {
