@@ -195,8 +195,14 @@ func (s *Server) selectHostedManager(ctx context.Context, enhanced bool) (*backe
 }
 
 func (s *session) hostedLog(format string, args ...any) {
-	if s.server != nil && s.server.logger != nil {
-		s.server.logger.Printf("[hosted] session %s "+format, append([]any{s.sessionID}, args...)...)
+	if s.server != nil {
+		s.server.logHosted("session %s "+format, append([]any{s.sessionID}, args...)...)
+	}
+}
+
+func (s *Server) logHosted(format string, args ...any) {
+	if s != nil && s.logger != nil {
+		s.logger.Printf("[hosted] "+format, args...)
 	}
 }
 
@@ -459,9 +465,13 @@ func (s *Server) hostedTransferCurrent(ctx context.Context, target backend.JumpR
 	room := ticket.room
 	if !room.managedVisibility || !target.Backend.SupportsAdmissionStatus() || !target.ExactBinding ||
 		target.Backend != room.client || target.Code != room.route.RoomCode || !target.CreatedAt.Equal(room.route.CreatedAt) {
+		s.logHosted("transfer rejected: route binding mismatch visible=%t admission=%t exact=%t",
+			room.managedVisibility, target.Backend.SupportsAdmissionStatus(), target.ExactBinding)
 		return false
 	}
 	if enhanced && (target.Port != s.enhancedHostedPort() || !s.enhancedHostedIdentity(room)) {
+		s.logHosted("transfer rejected: enhanced route mismatch port=%d expected=%d identity=%t",
+			target.Port, s.enhancedHostedPort(), s.enhancedHostedIdentity(room))
 		return false
 	}
 	state := "active"
@@ -469,12 +479,16 @@ func (s *Server) hostedTransferCurrent(ctx context.Context, target backend.JumpR
 		state = "ready"
 	}
 	if !room.checkReservation(ctx, state, false) {
+		s.logHosted("transfer rejected: reservation continuity check failed state=%s", state)
 		return false
 	}
 	if ticket.creator {
 		return true
 	}
 	_, joinable := room.joinable(ctx)
+	if !joinable {
+		s.logHosted("transfer rejected: hosted room is not joinable")
+	}
 	return joinable
 }
 

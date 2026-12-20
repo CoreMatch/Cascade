@@ -467,6 +467,9 @@ func (s *session) logSessionEnd(err error) {
 	if s.arenaAdmission != nil {
 		s.server.logger.Printf("[arena] session ended: session=%s backend=%s registered=%t",
 			s.sessionID, s.backendClient.ID, s.bound.Load())
+		if s.hostedEntry != nil {
+			s.hostedLog("hosted session ended: backend=%s bound=%t uuid_verified=%t", s.backendClient.ID, s.bound.Load(), s.nativeServerUUIDVerified.Load())
+		}
 		return
 	}
 	s.server.logger.Printf("[proxy] session %s (backend %s, player %s) ended: %v",

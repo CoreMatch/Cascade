@@ -574,6 +574,7 @@ func (s *Server) handleRoutedConnectionWithArena(ctx context.Context, clientConn
 			movement = s.transfers.take(info.Query, port.Port, arena)
 		}
 		if movement == nil {
+			s.logHosted("transfer ticket rejected: port=%d enhanced=%t", port.Port, arena != nil)
 			s.sendKick(clientConn, s.transferFailureMessage(arena != nil))
 			return
 		}
@@ -592,8 +593,14 @@ func (s *Server) handleRoutedConnectionWithArena(ctx context.Context, clientConn
 			current = (forcedBackendID == "" || forcedBackendID == room.Backend.ID) && s.transferRouteCurrent(room)
 		}
 		if !current {
+			if hostedEntry != nil {
+				s.logHosted("hosted transfer current check failed")
+			}
 			s.sendKick(clientConn, s.transferFailureMessage(arena != nil))
 			return
+		}
+		if hostedEntry != nil {
+			s.logHosted("hosted transfer accepted: creator=%t backend=%s", hostedEntry.creator, room.Backend.ID)
 		}
 		lobbyRoomChooser = movement.returnToLobby && s.cfg.LobbyRoomChooser
 
