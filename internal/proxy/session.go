@@ -143,6 +143,10 @@ func (s *session) activeHostedRoom() *hostedRoom {
 	return s.hostedTarget
 }
 
+func (s *session) inHostedSession() bool {
+	return s.hostedEntry != nil || s.hostedTarget != nil
+}
+
 func (s *session) shouldReturnFromHostedRoom(returnToLobby, active bool) bool {
 	return returnToLobby && active && s.activeHostedRoom() != nil && s.bound.Load() &&
 		!s.entryCommitted.Load() && (s.movement == nil || s.admittedRoom.Load() != nil)
@@ -216,7 +220,7 @@ func (s *session) clientToBackend(ctx context.Context) error {
 		} else if !s.bound.Load() {
 			return errors.New("client sent game data before identity binding")
 		}
-		if packet.Type == protocol.TypeDisconnect && s.activeHostedRoom() != nil {
+		if packet.Type == protocol.TypeDisconnect && s.inHostedSession() {
 			// A native client may leave its socket open after declaring that it has left.
 			// Stop the hosted session promptly so a departing creator closes the room.
 			_ = s.backend.SetWriteDeadline(time.Now().Add(time.Second))
@@ -475,7 +479,7 @@ func (s *session) logSessionEnd(err error) {
 	if s.arenaAdmission != nil {
 		s.server.logger.Printf("[arena] session ended: session=%s backend=%s registered=%t",
 			s.sessionID, s.backendClient.ID, s.bound.Load())
-		if s.activeHostedRoom() != nil {
+		if s.inHostedSession() {
 			s.hostedLog("hosted session ended: backend=%s bound=%t uuid_verified=%t", s.backendClient.ID, s.bound.Load(), s.nativeServerUUIDVerified.Load())
 		}
 		return

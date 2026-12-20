@@ -783,7 +783,7 @@ func (s *Server) handleRoutedConnectionWithArena(ctx context.Context, clientConn
 }
 
 func gyllirAdmissionDestination(arena *arenaAdmission) *gyllirDestination {
-	if arena == nil || !arena.v3 || arena.transfer {
+	if arena == nil || !arena.v3 {
 		return nil
 	}
 	return arena.destination
