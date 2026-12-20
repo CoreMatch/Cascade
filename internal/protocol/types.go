@@ -21,6 +21,10 @@ const (
 	// server" packet. The edge proxy sends it to steer a vanilla client from
 	// the lobby to a sub-server jump port without exposing backend addresses.
 	TypeReconnectTo = 178
+
+	// TypeSessionInvitationState is the collision-checked server-to-client
+	// extension packet from Game-Session-Extensions-v1 (build 176).
+	TypeSessionInvitationState = 3998
 )
 
 type Packet struct {

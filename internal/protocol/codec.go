@@ -340,12 +340,25 @@ func WithPreregisterQuery(packet Packet, code string) (Packet, error) {
 	}
 	w := NewWriter()
 	w.Raw(packet.Body[:start])
-	w.Bool(true)
-	if err := w.String(code); err != nil {
-		return Packet{}, err
+	if code == "" {
+		w.Bool(false)
+	} else {
+		w.Bool(true)
+		if err := w.String(code); err != nil {
+			return Packet{}, err
+		}
 	}
 	w.Raw(packet.Body[r.off:])
 	return w.Packet(packet.Type), nil
+}
+
+// EncodeSessionInvitationState builds the negotiated extension packet. The
+// caller provides a single already validated UTF-8 JSON object of at most 1 KiB.
+func EncodeSessionInvitationState(body []byte) (Packet, error) {
+	if len(body) == 0 || len(body) > 1024 {
+		return Packet{}, fmt.Errorf("session invitation state exceeds limit")
+	}
+	return Packet{Type: TypeSessionInvitationState, Body: append([]byte(nil), body...)}, nil
 }
 
 func RequireNoError(err error) {

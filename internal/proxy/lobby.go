@@ -88,6 +88,9 @@ func (s *session) handleLobbyReply(ctx context.Context, body []byte) {
 }
 
 func (s *session) joinLobbyRoom(ctx context.Context, code string) bool {
+	if s.server.gyllirClient != nil && s.server.gyllir != nil && auth.IsRWInvitationCode(code) {
+		return s.joinGyllirLobbyCode(ctx, code)
+	}
 	if s.server.invitations != nil && auth.IsRWInvitationCode(code) {
 		return s.joinHostedRoom(ctx, code)
 	}
@@ -103,6 +106,78 @@ func (s *session) joinLobbyRoom(ctx context.Context, code string) bool {
 		cancel()
 		if eligible && s.routeStillAvailable(route) {
 			return s.jumpToRoom(ctx, strings.TrimSpace(s.server.cfg.PublicGameHost), route)
+		}
+		break
+	}
+	return false
+}
+
+func (s *session) joinGyllirLobbyCode(ctx context.Context, code string) bool {
+	requestCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	result, err := s.server.gyllirClient.ResolveScopedInvitation(requestCtx, strings.ToUpper(strings.TrimSpace(code)))
+	if err != nil {
+		return false
+	}
+	cfg := s.server.cfg
+	if !strings.EqualFold(strings.TrimSpace(result.Host), strings.TrimSpace(cfg.PublicGameHost)) ||
+		result.Port != arenaMainTransferPort(cfg) {
+		return false
+	}
+	enhanced := s.arenaAdmission != nil
+	if (enhanced && result.Mode != "enhanced") || (!enhanced && result.Mode != "normal") {
+		return false
+	}
+	if enhanced {
+		if s.arenaAdmission.v3 {
+			if result.TransportRevision != 3 || result.PublicEntry != cfg.RWArena.Lobby {
+				return false
+			}
+		} else if result.TransportRevision == 3 {
+			return false
+		}
+	} else if result.TransportRevision == 3 {
+		return false
+	}
+	destination, ok := s.server.gyllir.destination(result.Destination)
+	if !ok || destination.Generation != result.Generation {
+		return false
+	}
+	if destination.Kind == "public_lobby" {
+		return true
+	}
+	if s.server.hosted != nil {
+		s.server.hosted.mu.Lock()
+		var hosted *hostedRoom
+		for _, room := range s.server.hosted.rooms {
+			if room == nil || room.closed() || !room.active || room.client == nil || room.client.ID != destination.BackendID {
+				continue
+			}
+			if strings.EqualFold(room.route.RoomCode, destination.RoomCode) &&
+				(room.route.CreatedAt.Equal(destination.RoomCreatedAt) || destination.RoomCreatedAt.IsZero()) {
+				hosted = room
+				break
+			}
+		}
+		s.server.hosted.mu.Unlock()
+		if hosted != nil {
+			probe, cancel := context.WithTimeout(ctx, time.Second)
+			_, joinable := hosted.currentListing(probe, false)
+			cancel()
+			if joinable {
+				return s.dispatchHostedEntry(ctx, hosted, false)
+			}
+			return false
+		}
+	}
+	for _, route := range s.roomRoutes() {
+		if route.Backend.ID != destination.BackendID ||
+			!strings.EqualFold(route.Code, destination.RoomCode) ||
+			(!destination.RoomCreatedAt.IsZero() && !route.CreatedAt.Equal(destination.RoomCreatedAt)) {
+			continue
+		}
+		if s.jumpToRoom(ctx, strings.TrimSpace(cfg.PublicGameHost), route) {
+			return true
 		}
 		break
 	}

@@ -378,6 +378,31 @@ func (d *Directory) PublishedRoom(backendID, code string) (PublicationRoute, boo
 	return route, claims == 1 && route.Backend != nil
 }
 
+// RoomCreatedAt returns the fresh instance creation time of an unambiguous
+// room with this code, without requiring publication or jump bindings.
+func (d *Directory) RoomCreatedAt(code string) (time.Time, bool) {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	cutoff := time.Now().Add(-2 * d.snapshotEvery)
+	var created time.Time
+	claims := 0
+	for id, state := range d.backends {
+		if state.LastSnapshot.Before(cutoff) || state.Snapshot.GeneratedAt.Before(cutoff) || state.Snapshot.BackendID != id {
+			continue
+		}
+		for _, room := range state.Snapshot.Rooms {
+			if strings.EqualFold(room.Code, code) {
+				claims++
+				created = room.CreatedAt
+			}
+		}
+	}
+	if claims != 1 || created.IsZero() {
+		return time.Time{}, false
+	}
+	return created, true
+}
+
 func (d *Directory) SnapshotRooms() []Room {
 	d.mu.RLock()
 	defer d.mu.RUnlock()

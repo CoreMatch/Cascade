@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"io"
 	"net"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -34,6 +36,8 @@ type arenaAdmission struct {
 	profile         *auth.RWArmorialProfile
 	transfer        bool
 	previousAttempt string
+	v3              bool
+	destination     *gyllirDestination
 }
 
 type arenaHello struct {
@@ -43,31 +47,48 @@ type arenaHello struct {
 	PreviousAttemptID string
 }
 
+type arenaHelloV3 struct {
+	Host              string
+	Port              int
+	PublicEntry       string
+	Selection         string
+	TransferReference string
+	PreviousAttemptID string
+}
+
 func readArenaHello(conn net.Conn) (arenaHello, error) {
 	return readRWHello(conn, 1)
 }
 
-func readRWHello(conn net.Conn, expectedVersion int) (arenaHello, error) {
-	var hello arenaHello
+func readRWControlObject(conn net.Conn) (map[string]json.RawMessage, error) {
 	var header [4]byte
 	if _, err := io.ReadFull(conn, header[:]); err != nil {
-		return hello, err
+		return nil, err
 	}
 	size := binary.BigEndian.Uint32(header[:])
 	if size == 0 || size > arenaControlFrameLimit {
-		return hello, errArenaControlFrame
+		return nil, errArenaControlFrame
 	}
 	payload := make([]byte, size)
 	if _, err := io.ReadFull(conn, payload); err != nil {
-		return hello, err
+		return nil, err
 	}
 	if !utf8.Valid(payload) {
-		return hello, errArenaControlFrame
+		return nil, errArenaControlFrame
 	}
-	fields, err := parseArenaObject(payload)
+	return parseArenaObject(payload)
+}
+
+func readRWHello(conn net.Conn, expectedVersion int) (arenaHello, error) {
+	fields, err := readRWControlObject(conn)
 	if err != nil {
-		return hello, err
+		return arenaHello{}, err
 	}
+	return parseRWHello(fields, expectedVersion)
+}
+
+func parseRWHello(fields map[string]json.RawMessage, expectedVersion int) (arenaHello, error) {
+	var hello arenaHello
 	allowed := map[string]bool{
 		"v": true, "type": true, "lobby_id": true, "host": true,
 		"port": true, "previous_attempt_id": true,
@@ -100,6 +121,71 @@ func readRWHello(conn net.Conn, expectedVersion int) (arenaHello, error) {
 		return arenaHello{}, errArenaControlFrame
 	}
 	return hello, nil
+}
+
+func parseRWHelloV3(fields map[string]json.RawMessage) (arenaHelloV3, error) {
+	var hello arenaHelloV3
+	allowed := map[string]bool{
+		"v": true, "type": true, "host": true, "port": true, "public_entry_id": true,
+		"selection": true, "transfer_reference": true, "previous_attempt_id": true,
+	}
+	for name := range fields {
+		if !allowed[name] {
+			return hello, errArenaControlFrame
+		}
+	}
+	for _, required := range []string{"v", "type", "host", "port", "public_entry_id"} {
+		if _, ok := fields[required]; !ok {
+			return hello, errArenaControlFrame
+		}
+	}
+	var version int
+	var messageType string
+	if json.Unmarshal(fields["v"], &version) != nil || version != 3 ||
+		json.Unmarshal(fields["type"], &messageType) != nil || messageType != "hello" ||
+		json.Unmarshal(fields["host"], &hello.Host) != nil ||
+		json.Unmarshal(fields["port"], &hello.Port) != nil ||
+		json.Unmarshal(fields["public_entry_id"], &hello.PublicEntry) != nil {
+		return arenaHelloV3{}, errArenaControlFrame
+	}
+	if raw, ok := fields["selection"]; ok {
+		if json.Unmarshal(raw, &hello.Selection) != nil {
+			return arenaHelloV3{}, errArenaControlFrame
+		}
+	}
+	if raw, ok := fields["transfer_reference"]; ok {
+		if json.Unmarshal(raw, &hello.TransferReference) != nil {
+			return arenaHelloV3{}, errArenaControlFrame
+		}
+	}
+	if raw, ok := fields["previous_attempt_id"]; ok {
+		if json.Unmarshal(raw, &hello.PreviousAttemptID) != nil {
+			return arenaHelloV3{}, errArenaControlFrame
+		}
+	}
+	hasSelection := hello.Selection != ""
+	hasTransfer := hello.TransferReference != "" || hello.PreviousAttemptID != ""
+	if hasSelection == hasTransfer || (hasSelection && !validArenaOpaque(hello.Selection)) ||
+		(hasTransfer && (!validArenaOpaque(hello.TransferReference) || !validArenaOpaque(hello.PreviousAttemptID))) {
+		return arenaHelloV3{}, errArenaControlFrame
+	}
+	if !validArenaHost(hello.Host) || hello.Port < 1 || hello.Port > 65535 ||
+		!validArenaOpaqueText(hello.PublicEntry, 64) {
+		return arenaHelloV3{}, errArenaControlFrame
+	}
+	return hello, nil
+}
+
+func validArenaOpaqueText(value string, limit int) bool {
+	if len(value) == 0 || len(value) > limit {
+		return false
+	}
+	for i := 0; i < len(value); i++ {
+		if value[i] < 0x21 || value[i] > 0x7e {
+			return false
+		}
+	}
+	return true
 }
 
 func parseArenaObject(payload []byte) (map[string]json.RawMessage, error) {
@@ -228,15 +314,47 @@ func handleRWConnection(
 	livePorts func() ([]int, bool),
 	initialAllowed func() bool,
 ) (*arenaAdmission, bool) {
+	return handleRWConnectionWithV3(ctx, conn, cfg, forcedBackendID, api, armorial, livePorts, initialAllowed, nil)
+}
+
+type rwV3Handler func(context.Context, net.Conn, map[string]json.RawMessage, string) (*arenaAdmission, bool)
+
+func handleRWConnectionWithV3(
+	ctx context.Context,
+	conn net.Conn,
+	cfg config.Config,
+	forcedBackendID string,
+	api rwArenaAdmissionClient,
+	armorial rwArmorialAdmission,
+	livePorts func() ([]int, bool),
+	initialAllowed func() bool,
+	v3 rwV3Handler,
+) (*arenaAdmission, bool) {
 	version := 1
 	if cfg.RWArena.ArmorialIssuer != "" {
 		version = 2
 	}
-	sendError := func(code string) { writeRWControlError(conn, version, code) }
 	if ctx.Err() != nil {
 		return nil, false
 	}
-	hello, err := readRWHello(conn, version)
+	fields, err := readRWControlObject(conn)
+	if err != nil {
+		writeRWControlError(conn, version, "rw_request_invalid")
+		return nil, false
+	}
+	var requested int
+	if raw, ok := fields["v"]; ok {
+		_ = json.Unmarshal(raw, &requested)
+	}
+	if requested == 3 {
+		if v3 == nil {
+			writeRWControlError(conn, 3, "rw_request_invalid")
+			return nil, false
+		}
+		return v3(ctx, conn, fields, forcedBackendID)
+	}
+	sendError := func(code string) { writeRWControlError(conn, version, code) }
+	hello, err := parseRWHello(fields, version)
 	if err != nil {
 		sendError("rw_request_invalid")
 		return nil, false
@@ -372,6 +490,197 @@ func newRWArenaAttempt() (auth.RWArenaAttempt, error) {
 		*target = base64.RawURLEncoding.EncodeToString(raw)
 	}
 	return attempt, nil
+}
+
+func (s *Server) handleRWConnectionV3(
+	ctx context.Context,
+	conn net.Conn,
+	fields map[string]json.RawMessage,
+	forcedBackendID string,
+) (*arenaAdmission, bool) {
+	sendError := func(code string) { writeRWControlError(conn, 3, code) }
+	if ctx.Err() != nil {
+		return nil, false
+	}
+	hello, err := parseRWHelloV3(fields)
+	if err != nil {
+		sendError("rw_request_invalid")
+		return nil, false
+	}
+	cfg := s.cfg
+	if !strings.EqualFold(strings.TrimSuffix(hello.Host, "."), strings.TrimSuffix(strings.TrimSpace(cfg.PublicGameHost), ".")) ||
+		hello.PublicEntry != cfg.RWArena.Lobby || s.gyllirClient == nil || s.gyllir == nil {
+		sendError("rw_selection_invalid")
+		return nil, false
+	}
+	local, ok := conn.LocalAddr().(*net.TCPAddr)
+	if !ok || local.Port < 1 || hello.Port != local.Port || !s.v3ListenerAllowed(local.Port, forcedBackendID, hello.Selection != "") {
+		sendError("rw_selection_invalid")
+		return nil, false
+	}
+	livePorts, ready := s.liveArenaTransferPorts()
+	if !ready || !slices.Contains(livePorts, local.Port) {
+		sendError("rw_dependency_unavailable")
+		return nil, false
+	}
+	attempt, err := newRWArenaAttempt()
+	if err != nil {
+		sendError("rw_dependency_unavailable")
+		return nil, false
+	}
+	digest, err := arenaChallengeDigest(attempt.Challenge)
+	if err != nil {
+		sendError("rw_dependency_unavailable")
+		return nil, false
+	}
+	expiresAt := time.Now().Add(arenaChallengeTTL)
+	admissionCtx, cancel := context.WithDeadline(ctx, expiresAt)
+	defer cancel()
+	if err := conn.SetDeadline(expiresAt); err != nil {
+		return nil, false
+	}
+	input := auth.GyllirDestinationAttemptInput{
+		RequestID: randText(), VerificationVersion: 3, AttemptID: attempt.ID, ChallengeDigest: digest,
+		PublicEntry: hello.PublicEntry, Host: strings.TrimSpace(cfg.PublicGameHost), Port: local.Port,
+		Build: 176, Mode: "enhanced", Selection: hello.Selection,
+		TransferReference: hello.TransferReference, PreviousAttemptID: hello.PreviousAttemptID,
+	}
+	registered, err := s.gyllirClient.RegisterDestinationAttempt(admissionCtx, input)
+	if err != nil {
+		sendError(arenaServiceErrorCode(err))
+		return nil, false
+	}
+	if !registered.Expires.After(time.Now()) {
+		sendError("rw_attempt_expired")
+		return nil, false
+	}
+	if registered.Expires.Before(expiresAt) {
+		expiresAt = registered.Expires
+		if err := conn.SetDeadline(expiresAt); err != nil {
+			return nil, false
+		}
+	}
+	if registered.Destination == "" || registered.Generation == "" {
+		// Gyllir 0.8.x does not yet return the exact destination identity for
+		// entry routing; fail closed instead of guessing a backend.
+		sendError("rw_dependency_unavailable")
+		return nil, false
+	}
+	destination, ok := s.gyllir.destination(registered.Destination)
+	if !ok || destination.Generation != registered.Generation ||
+		!strings.EqualFold(destination.Host, strings.TrimSpace(cfg.PublicGameHost)) ||
+		!slices.Contains(livePorts, local.Port) {
+		sendError("rw_selection_invalid")
+		return nil, false
+	}
+	if err := writeArenaControlMessage(conn, struct {
+		Version   int    `json:"v"`
+		Type      string `json:"type"`
+		AttemptID string `json:"attempt_id"`
+		Challenge string `json:"challenge"`
+		ExpiresAt string `json:"expires_at"`
+	}{
+		Version: 3, Type: "challenge", AttemptID: attempt.ID,
+		Challenge: attempt.Challenge, ExpiresAt: expiresAt.UTC().Format(time.RFC3339Nano),
+	}); err != nil {
+		return nil, false
+	}
+	proof := auth.GyllirDestinationProof{
+		VerificationVersion: 3, AttemptID: attempt.ID, ChallengeDigest: digest,
+		PublicEntry: hello.PublicEntry, Host: strings.TrimSpace(cfg.PublicGameHost), Port: local.Port,
+	}
+	for {
+		result, pending, err := s.gyllirClient.ConsumeDestinationApproval(admissionCtx, proof)
+		if err != nil {
+			if admissionCtx.Err() != nil {
+				if ctx.Err() == nil {
+					sendError("rw_attempt_expired")
+				}
+				return nil, false
+			}
+			sendError(arenaServiceErrorCode(err))
+			return nil, false
+		}
+		if !pending && result != nil {
+			if result.AttemptID != attempt.ID ||
+				(result.Destination != "" && (result.Destination != destination.ID || result.Generation != destination.Generation)) {
+				sendError("rw_attempt_conflict")
+				return nil, false
+			}
+			if !time.Now().Before(expiresAt) {
+				sendError("rw_attempt_expired")
+				return nil, false
+			}
+			live, routesReady := s.liveArenaTransferPorts()
+			if !routesReady {
+				sendError("rw_dependency_unavailable")
+				return nil, false
+			}
+			allowed := make(map[int]bool, len(live))
+			for _, port := range live {
+				allowed[port] = true
+			}
+			ports := make([]int, 0, len(result.TransferPorts))
+			for _, port := range result.TransferPorts {
+				if allowed[port] && !slices.Contains(ports, port) {
+					ports = append(ports, port)
+				}
+			}
+			if err := writeArenaControlMessage(conn, struct {
+				Version       int    `json:"v"`
+				Type          string `json:"type"`
+				AttemptID     string `json:"attempt_id"`
+				TransferPorts []int  `json:"transfer_ports"`
+			}{Version: 3, Type: "ready", AttemptID: attempt.ID, TransferPorts: ports}); err != nil {
+				return nil, false
+			}
+			_ = conn.SetDeadline(time.Time{})
+			profile := result.SelectedProfile
+			return &arenaAdmission{
+				attempt: attempt, profile: &profile, transfer: hello.PreviousAttemptID != "",
+				previousAttempt: hello.PreviousAttemptID, v3: true, destination: destination,
+			}, true
+		}
+		timer := time.NewTimer(arenaConsumeInterval)
+		select {
+		case <-admissionCtx.Done():
+			if !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
+				}
+			}
+			if ctx.Err() == nil {
+				sendError("rw_attempt_expired")
+			}
+			return nil, false
+		case <-timer.C:
+		}
+	}
+}
+
+func (s *Server) v3ListenerAllowed(port int, forcedBackendID string, initial bool) bool {
+	if forcedBackendID == "" {
+		return port == arenaMainTransferPort(s.cfg)
+	}
+	if initial {
+		return false
+	}
+	for _, backend := range s.cfg.Backends {
+		if backend.ID == forcedBackendID && backend.JumpPort == port && arenaBackendCompatible(s.cfg, backend.ID) {
+			return true
+		}
+	}
+	return false
+}
+
+func arenaChallengeDigest(challenge string) (string, error) {
+	raw, err := base64.RawURLEncoding.DecodeString(challenge)
+	if err != nil || len(raw) != 32 {
+		return "", errArenaControlFrame
+	}
+	sum := sha256.Sum256(raw)
+	return base64.RawURLEncoding.EncodeToString(sum[:]), nil
 }
 
 func arenaTransferPorts(cfg config.Config) ([]int, bool) {

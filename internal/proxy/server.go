@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/hex"
@@ -58,6 +59,8 @@ type Server struct {
 	arenaTLS     *tls.Config
 	arenaAPI     rwArenaAdmissionClient
 	armorialAPI  rwArmorialAdmission
+	gyllirClient *auth.RWGyllirClient
+	gyllir       *gyllirPublisher
 	invitations  hostedInvitations
 	armorialKey  []byte
 	arenaRollout arenaRollout
@@ -86,6 +89,8 @@ func NewServer(cfg config.Config, logger *log.Logger, db database.Store, rdb *re
 	}
 	var arenaAPI rwArenaAdmissionClient
 	var armorialAPI rwArmorialAdmission
+	var gyllirClient *auth.RWGyllirClient
+	var gyllirPub *gyllirPublisher
 	var invitations hostedInvitations
 	var armorialKey []byte
 	if settings := cfg.RWArena; settings.Enabled {
@@ -112,6 +117,21 @@ func NewServer(cfg config.Config, logger *log.Logger, db database.Store, rdb *re
 				invitations, err = auth.NewRWInvitations(settings.APIURL, cfg.HRPAuthURL,
 					settings.Deployment, settings.Lobby, settings.AuthorizationClientID, settings.ServiceKey)
 			}
+			if err == nil {
+				publisherID := settings.PublisherID
+				if publisherID == "" {
+					publisherID = settings.Deployment
+				}
+				gyllirClient, err = auth.NewRWGyllirClient(settings.APIURL, cfg.HRPAuthURL, settings.ArmorialIssuer,
+					settings.Deployment, publisherID, settings.AuthorizationClientID, settings.ServiceKey)
+				if err == nil {
+					publisher, pubErr := newGyllirPublisher(cfg, gyllirClient, directory, armorialKey, logger, arenaTLS != nil)
+					if pubErr != nil {
+						return nil, fmt.Errorf("configure Gyllir publisher: %w", pubErr)
+					}
+					gyllirPub = publisher
+				}
+			}
 		}
 		if err != nil {
 			return nil, fmt.Errorf("configure RW authorization client: %w", err)
@@ -120,7 +140,8 @@ func NewServer(cfg config.Config, logger *log.Logger, db database.Store, rdb *re
 	server := &Server{
 		cfg: cfg, logger: logger, db: db, rdb: cache, auth: authClient,
 		directory: directory, signer: signer, plugins: plugins,
-		arenaTLS: arenaTLS, arenaAPI: arenaAPI, armorialAPI: armorialAPI, armorialKey: armorialKey,
+		arenaTLS: arenaTLS, arenaAPI: arenaAPI, armorialAPI: armorialAPI,
+		gyllirClient: gyllirClient, gyllir: gyllirPub, armorialKey: armorialKey,
 		invitations: invitations,
 		arenaRollout: arenaRollout{
 			negotiating: arenaTLS != nil, publishing: arenaTLS != nil && cfg.RWArena.PublishLobby,
@@ -133,6 +154,12 @@ func NewServer(cfg config.Config, logger *log.Logger, db database.Store, rdb *re
 		server.hosted, err = newHostedLobby(cfg)
 		if err != nil {
 			return nil, err
+		}
+	}
+	if server.gyllir != nil {
+		server.gyllir.hostedRooms = server.hostedRoomsSnapshot
+		if server.hosted != nil {
+			server.hosted.onClose = server.gyllir.roomClosed
 		}
 	}
 	server.publication, err = newPublication(cfg, directory, logger)
@@ -222,7 +249,31 @@ func (s *Server) Run(ctx context.Context) error {
 			<-done
 		}()
 	}
+	if s.gyllir != nil {
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			s.gyllir.Run(ctx)
+		}()
+		defer func() {
+			cancel()
+			<-done
+		}()
+	}
 	return s.serveGame(ctx, ln, "")
+}
+
+func (s *Server) hostedRoomsSnapshot() []*hostedRoom {
+	if s.hosted == nil {
+		return nil
+	}
+	s.hosted.mu.Lock()
+	defer s.hosted.mu.Unlock()
+	rooms := make([]*hostedRoom, 0, len(s.hosted.rooms))
+	for _, room := range s.hosted.rooms {
+		rooms = append(rooms, room)
+	}
+	return rooms
 }
 
 // serveGame accepts game connections on ln until it closes. forcedBackendID is
@@ -256,10 +307,14 @@ func (s *Server) serveGame(ctx context.Context, ln net.Listener, forcedBackendID
 				return
 			}
 			if enhanced {
-				admission, ok := handleRWConnection(ctx, stream, s.cfg, forcedBackendID, s.arenaAPI, s.armorialAPI, s.liveArenaTransferPorts, func() bool {
+				v3 := s.handleRWConnectionV3
+				if s.gyllirClient == nil || s.gyllir == nil {
+					v3 = nil
+				}
+				admission, ok := handleRWConnectionWithV3(ctx, stream, s.cfg, forcedBackendID, s.arenaAPI, s.armorialAPI, s.liveArenaTransferPorts, func() bool {
 					_, publishing := s.arenaRollout.snapshot()
 					return publishing
-				})
+				}, v3)
 				if ok {
 					_ = stream.SetDeadline(time.Time{})
 					s.handleRoutedConnectionWithArena(ctx, stream, forcedBackendID, nil, admission)
@@ -423,18 +478,35 @@ func (s *Server) handleRoutedConnectionWithArena(ctx context.Context, clientConn
 	if s.cfg.RegisterTimeoutSec > 0 {
 		_ = clientConn.SetReadDeadline(time.Now().Add(time.Duration(s.cfg.RegisterTimeoutSec) * time.Second))
 	}
-	first, firstRaw, err := protocol.ReadPacketRaw(clientConn)
+	first, _, err := protocol.ReadPacketRaw(clientConn)
 	if err != nil {
 		return
 	}
 	if first.Type != protocol.TypePreregisterReceive {
 		return
 	}
+	info, err := protocol.DecodePreregister(first.Body)
+	if err != nil {
+		s.sendKick(clientConn, "Invalid handshake")
+		return
+	}
+	parsedQuery, queryOK := parsePreregisterQuery(info.Query)
+	if !queryOK {
+		s.sendKick(clientConn, "Invalid handshake")
+		return
+	}
+	invitationCapability := parsedQuery.capabilities[invitationStateCapability]
+	if strings.HasPrefix(info.Query, extQueryPrefix) {
+		first, err = protocol.WithPreregisterQuery(first, parsedQuery.selector)
+		if err != nil {
+			return
+		}
+		info.Query = parsedQuery.selector
+	}
 	armorial := arena != nil && arena.profile != nil
 	if armorial {
-		hello, err := protocol.DecodePreregister(first.Body)
-		if err != nil || hello.ClientVersion != 176 ||
-			(hello.Query != "" && (!arena.transfer || !strings.HasPrefix(hello.Query, jumpRoomSelectorPrefix))) {
+		if info.ClientVersion != 176 ||
+			(info.Query != "" && ((!arena.transfer && !arena.v3) || !strings.HasPrefix(info.Query, jumpRoomSelectorPrefix))) {
 			s.sendKick(clientConn, "Gyllir requires the selected lobby and game build")
 			return
 		}
@@ -448,8 +520,55 @@ func (s *Server) handleRoutedConnectionWithArena(ctx context.Context, clientConn
 	var expectedRoomCreatedAt time.Time
 	var hostedEntry *hostedTicket
 	var movement *transferRecord
-	info, _ := protocol.DecodePreregister(first.Body)
-	if ingress == nil && strings.HasPrefix(info.Query, transferPrefix) {
+	var boundDestination *gyllirDestination
+	if arena != nil && arena.v3 && arena.destination == nil {
+		s.sendKick(clientConn, "This room entry is unavailable")
+		return
+	}
+	var routedHostedRoom *hostedRoom
+	if arena == nil {
+		if selection, ok := selectionReference(info.Query); ok {
+			destination, bindErr := s.bindNormalSelection(ctx, clientConn, selection)
+			if bindErr != nil {
+				s.sendKick(clientConn, "This room entry is unavailable")
+				return
+			}
+			boundDestination = destination
+			info.Query = ""
+		}
+	}
+	if d := gyllirAdmissionDestination(arena); d != nil {
+		client, code, createdAt, hosted, routeErr := s.routeGyllirDestination(ctx, d)
+		if routeErr != nil {
+			s.sendKick(clientConn, "This room entry is unavailable")
+			return
+		}
+		upstream, expectedRoom, expectedRoomCreatedAt, routedHostedRoom = client, code, createdAt, hosted
+		if d.Kind == "public_lobby" {
+			initialLobby = true
+			lobbyRoomChooser = (s.cfg.RequireChatSignIn || armorial) && s.cfg.LobbyRoomChooser
+		}
+		boundDestination = d
+		first, err = protocol.WithPreregisterQuery(first, expectedRoom)
+		if err != nil {
+			return
+		}
+	} else if boundDestination != nil {
+		client, code, createdAt, hosted, routeErr := s.routeGyllirDestination(ctx, boundDestination)
+		if routeErr != nil {
+			s.sendKick(clientConn, "This room entry is unavailable")
+			return
+		}
+		upstream, expectedRoom, expectedRoomCreatedAt, routedHostedRoom = client, code, createdAt, hosted
+		if boundDestination.Kind == "public_lobby" {
+			initialLobby = true
+			lobbyRoomChooser = (s.cfg.RequireChatSignIn || armorial) && s.cfg.LobbyRoomChooser
+		}
+		first, err = protocol.WithPreregisterQuery(first, expectedRoom)
+		if err != nil {
+			return
+		}
+	} else if ingress == nil && strings.HasPrefix(info.Query, transferPrefix) {
 		port, ok := clientConn.LocalAddr().(*net.TCPAddr)
 		if ok {
 			movement = s.transfers.take(info.Query, port.Port, arena)
@@ -591,6 +710,8 @@ func (s *Server) handleRoutedConnectionWithArena(ctx context.Context, clientConn
 		compatible := arenaBackendCompatible(s.cfg, upstream.ID)
 		if hostedEntry != nil {
 			compatible = s.enhancedHostedIdentity(hostedEntry.room)
+		} else if routedHostedRoom != nil {
+			compatible = s.enhancedHostedIdentity(routedHostedRoom)
 		}
 		if (arena.transfer || arenaServerUUID != "") && !compatible {
 			s.sendKick(clientConn, "Enhanced room is unavailable")
@@ -614,11 +735,7 @@ func (s *Server) handleRoutedConnectionWithArena(ctx context.Context, clientConn
 	if err := backend.WritePreamble(backendConn, sessionID); err != nil {
 		return
 	}
-	if expectedRoom != "" {
-		if err := protocol.WritePacket(backendConn, first); err != nil {
-			return
-		}
-	} else if err := writeFull(backendConn, firstRaw); err != nil {
+	if err := protocol.WritePacket(backendConn, first); err != nil {
 		return
 	}
 	sess := &session{
@@ -627,8 +744,126 @@ func (s *Server) handleRoutedConnectionWithArena(ctx context.Context, clientConn
 		writeMu: &sync.Mutex{}, lobbyRoomChooser: lobbyRoomChooser, initialLobby: initialLobby,
 		readAdmission: upstream.SupportsAdmissionStatus(),
 		hostedEntry:   hostedEntry, arenaAdmission: arena, arenaServerUUID: arenaServerUUID, movement: movement,
+		invitationCapability: invitationCapability,
+	}
+	if s.gyllir != nil {
+		destination := boundDestination
+		backendID := ""
+		if upstream != nil {
+			backendID = upstream.ID
+		}
+		if destination == nil && hostedEntry != nil && hostedEntry.room != nil {
+			if id, generation, ok := s.gyllir.roomIdentity(hostedEntry.room); ok {
+				destination = &gyllirDestination{ID: id, Generation: generation}
+			}
+		}
+		if destination == nil && routedHostedRoom != nil {
+			if id, generation, ok := s.gyllir.roomIdentity(routedHostedRoom); ok {
+				destination = &gyllirDestination{ID: id, Generation: generation}
+			}
+		}
+		if destination == nil {
+			if found, ok := s.gyllir.destinationForRoute(backendID, expectedRoom, expectedRoomCreatedAt); ok {
+				destination = found
+			}
+		}
+		if destination != nil {
+			sess.startInvitationState(ctx, destination.ID, destination.Generation)
+		}
 	}
 	sess.run(ctx)
+}
+
+func gyllirAdmissionDestination(arena *arenaAdmission) *gyllirDestination {
+	if arena == nil || !arena.v3 {
+		return nil
+	}
+	return arena.destination
+}
+
+func (s *Server) bindNormalSelection(ctx context.Context, conn net.Conn, selection string) (*gyllirDestination, error) {
+	if s.gyllirClient == nil || s.gyllir == nil {
+		return nil, errors.New("Gyllir selection binding is unavailable")
+	}
+	local, ok := conn.LocalAddr().(*net.TCPAddr)
+	if !ok || local.Port < 1 || local.Port > 65535 {
+		return nil, errors.New("selection listener is unavailable")
+	}
+	correlation, err := newOpaqueCorrelation()
+	if err != nil {
+		return nil, err
+	}
+	result, err := s.gyllirClient.BindSelection(ctx, auth.GyllirSelectionBindInput{
+		RequestID: randText(), Selection: selection, Host: strings.TrimSpace(s.cfg.PublicGameHost),
+		Port: local.Port, Mode: "normal", CorrelationID: correlation,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if result.Mode != "normal" || result.Port != local.Port ||
+		(result.TransportRevision != 0 && result.TransportRevision != 2) ||
+		!strings.EqualFold(strings.TrimSpace(result.Host), strings.TrimSpace(s.cfg.PublicGameHost)) {
+		return nil, errors.New("selection does not match this entry")
+	}
+	destination, ok := s.gyllir.destination(result.Destination)
+	if !ok || destination.Generation != result.Generation {
+		return nil, errors.New("selection destination is unavailable")
+	}
+	return destination, nil
+}
+
+func (s *Server) routeGyllirDestination(ctx context.Context, dest *gyllirDestination) (*backend.Client, string, time.Time, *hostedRoom, error) {
+	if dest == nil {
+		return nil, "", time.Time{}, nil, errors.New("destination is unavailable")
+	}
+	if dest.Kind == "public_lobby" {
+		client, ok := s.directory.Client(dest.BackendID)
+		if !ok || !s.directory.BackendHealthy(dest.BackendID) {
+			return nil, "", time.Time{}, nil, errors.New("destination backend is unavailable")
+		}
+		createdAt := dest.RoomCreatedAt
+		if createdAt.IsZero() {
+			if value, ok := s.directory.RoomCreatedAt(dest.RoomCode); ok {
+				createdAt = value
+			}
+		}
+		return client, dest.RoomCode, createdAt, nil, nil
+	}
+	if s.hosted != nil {
+		s.hosted.mu.Lock()
+		var match *hostedRoom
+		for _, room := range s.hosted.rooms {
+			if room == nil || room.closed() || room.client == nil || !room.active {
+				continue
+			}
+			if room.client.ID != dest.BackendID {
+				continue
+			}
+			if strings.EqualFold(room.route.RoomCode, dest.RoomCode) &&
+				(dest.RoomCreatedAt.IsZero() || room.route.CreatedAt.Equal(dest.RoomCreatedAt)) {
+				match = room
+				break
+			}
+		}
+		s.hosted.mu.Unlock()
+		if match != nil {
+			probe, cancel := context.WithTimeout(ctx, time.Second)
+			reserved := match.checkReservation(probe, "active", false)
+			cancel()
+			if reserved {
+				return match.client, match.route.RoomCode, match.route.CreatedAt, match, nil
+			}
+		}
+	}
+	return nil, "", time.Time{}, nil, errors.New("destination route is unavailable")
+}
+
+func newOpaqueCorrelation() (string, error) {
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(raw), nil
 }
 
 func (s *Server) sendKick(conn net.Conn, reason string) {

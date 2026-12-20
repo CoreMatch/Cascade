@@ -14,6 +14,8 @@ game_listen_addr: ":5123"        # 游戏 TCP 监听地址（RW 客户端连入�
 #   private_key: "/etc/cascade/rw-key.pem"
 #   api_url: "https://arena.example.invalid"
 #   deployment_id: "cascade-a"
+#   publisher_id: "cascade-a"    # optional Gyllir publisher identity; defaults to deployment_id
+#   publisher_mode: "enhanced"   # optional normal / enhanced; defaults from TLS configuration
 #   lobby_id: "arena-a"
 #   default_room_code: "LOBBY"
 #   resource: "https://cascade-admin.example.invalid/rw"

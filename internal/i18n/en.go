@@ -67,6 +67,7 @@ var enMessages = map[string]string{
 	"hosted.starting":        "Starting your room…",
 	"hosted.unavailable":     "Could not start a room. Please try again.",
 	"hosted.invitation":      "Room code: %s. Share it with friends or type /publish to list your room in the lobby.",
+	"invitation.code":        "Invitation code: %s",
 	"hosted.listed":          "Room %s is now listed in the lobby.",
 	"hosted.publish_denied":  "Only the host of an active room can use /publish.",
 	"msg.rooms_empty":        "No rooms available.",

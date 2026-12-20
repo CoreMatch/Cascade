@@ -66,11 +66,18 @@ type session struct {
 	entryCommitted           atomic.Bool
 	ended                    atomic.Bool
 	movement                 *transferRecord
+	invitationCapability     bool
+	invitationDestination    string
+	invitationGeneration     string
+	invitationNonce          string
+	invitationRevision       int64
+	invitationStop           chan struct{}
 }
 
 func (s *session) run(ctx context.Context) {
 	sessionCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	defer s.stopInvitationState()
 	type endedStream struct {
 		err     error
 		backend bool
@@ -151,6 +158,10 @@ func (s *session) clientToBackend(ctx context.Context) error {
 			return err
 		}
 		s.trace("c->b", packet.Type, len(raw))
+		if packet.Type == protocol.TypeSessionInvitationState {
+			// The extension is server-to-client only. Never forward client bytes.
+			continue
+		}
 		if packet.Type == protocol.TypeRegisterPlayer {
 			if s.bound.Load() {
 				return errors.New("duplicate player registration packet")
@@ -244,6 +255,10 @@ func (s *session) backendToClient(ctx context.Context) error {
 			return err
 		}
 		s.trace("b->c", packet.Type, len(raw))
+		if packet.Type == protocol.TypeSessionInvitationState {
+			// The entry owns extension delivery; never relay backend bytes.
+			continue
+		}
 		if packet.Type == protocol.TypeRelayServerType {
 			if s.bound.Load() && s.forwarded != nil {
 				if err := s.forwardBackendDialog(packet); err != nil {

@@ -30,6 +30,7 @@ type hostedLobby struct {
 	lobbyAddress string
 	rooms        map[string]*hostedRoom
 	tickets      map[string]*hostedTicket
+	onClose      func(*hostedRoom)
 }
 
 type hostedRoom struct {
@@ -89,6 +90,9 @@ func (h *hostedLobby) closeRoom(room *hostedRoom) {
 		}
 	}
 	h.mu.Unlock()
+	if h.onClose != nil {
+		h.onClose(room)
+	}
 	closeHostedReservation(room.manager, room.id)
 	if room.invitation != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
@@ -274,6 +278,13 @@ func (s *session) reserveHostedRoom(ctx context.Context, manager *backend.Client
 	}
 	h := s.server.hosted
 	room := &hostedRoom{id: id, nativeServerUUID: nativeServerUUID, manager: manager, client: client, route: route, done: make(chan struct{}), managedVisibility: reservation.Listed != nil}
+	if s.server.gyllir != nil {
+		if !room.managedVisibility || !room.client.SupportsAdmissionStatus() {
+			return nil, errors.New("Gyllir room directories need exact Avalon admission and visibility")
+		}
+		retained = true
+		return room, nil
+	}
 	if s.server.invitations != nil {
 		if !room.managedVisibility || !room.client.SupportsAdmissionStatus() {
 			return nil, errors.New("Gyllir room invitations need exact Avalon admission and visibility")
@@ -491,7 +502,17 @@ func (s *session) confirmHostedAdmission(ctx context.Context, locale string) {
 		return
 	}
 	code := room.code
-	if room.invitation != nil {
+	if s.server.gyllir != nil {
+		request, cancel := context.WithTimeout(ctx, 5*time.Second)
+		assigned, err := s.server.gyllir.publishRoom(request, room)
+		cancel()
+		if err != nil {
+			s.reply(i18n.T(locale, "hosted.unavailable"))
+			go s.server.hosted.closeRoom(room)
+			return
+		}
+		code = assigned
+	} else if room.invitation != nil {
 		request, cancel := context.WithTimeout(ctx, 5*time.Second)
 		assigned, err := room.invitation.write(request, room, "private")
 		cancel()
@@ -508,7 +529,11 @@ func (s *session) confirmHostedAdmission(ctx context.Context, locale string) {
 		h.mu.Unlock()
 		return
 	}
+	previous := room.code
 	room.code, room.active = code, true
+	if previous != "" && previous != code && h.rooms[previous] == room {
+		delete(h.rooms, previous)
+	}
 	h.rooms[code] = room
 	h.mu.Unlock()
 	if room.invitation != nil {
@@ -550,7 +575,12 @@ func (s *session) publishHostedRoom(ctx context.Context, args string) {
 		defer cancel()
 		allowed = s.authCacheCurrent() && entry.room.manager.SetHostedVisibility(request, entry.room.id,
 			entry.playerID, entry.room.route.CreatedAt, true) == nil && !entry.room.closed()
-		if allowed && entry.room.invitation != nil {
+		if allowed && s.server.gyllir != nil {
+			publish, publishCancel := context.WithTimeout(ctx, 5*time.Second)
+			_, err := s.server.gyllir.publishRoom(publish, entry.room)
+			publishCancel()
+			allowed = err == nil && !entry.room.closed()
+		} else if allowed && entry.room.invitation != nil {
 			_, err := entry.room.invitation.write(request, entry.room, "public")
 			allowed = err == nil && !entry.room.closed()
 		}

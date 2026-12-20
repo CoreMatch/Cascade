@@ -63,6 +63,8 @@ type RWArenaConfig struct {
 	ArmorialRequireOnline bool   `yaml:"armorial_require_online,omitempty"`
 	ArmorialIssuer        string `yaml:"armorial_issuer,omitempty"`
 	ArmorialIdentityKey   string `yaml:"-" json:"-"`
+	PublisherID           string `yaml:"publisher_id,omitempty"`
+	PublisherMode         string `yaml:"publisher_mode,omitempty"`
 	Enabled               bool   `yaml:"enabled"`
 	PublishLobby          bool   `yaml:"publish_lobby"`
 	Certificate           string `yaml:"certificate"`

@@ -64,6 +64,7 @@ var zhMessages = map[string]string{
 	"hosted.starting":        "正在创建房间…",
 	"hosted.unavailable":     "暂时无法创建房间，请重试。",
 	"hosted.invitation":      "房间码：%s。可分享给好友，或输入 /publish 将房间公开到大厅。",
+	"invitation.code":        "邀请码：%s",
 	"hosted.listed":          "房间 %s 已公开到大厅。",
 	"hosted.publish_denied":  "只有已进入房间的房主可以使用 /publish。",
 	"msg.rooms_empty":        "当前没有可用房间。",
