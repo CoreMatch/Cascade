@@ -383,10 +383,17 @@ func (p *gyllirPublisher) collectClosing(desired map[string]*gyllirDestination) 
 	defer p.mu.Unlock()
 	for id, d := range p.live {
 		want := desired[id]
-		if want == nil && d.Kind == "public_lobby" {
-			// The public lobby keeps its stable destination identity while
-			// evidence is temporarily unavailable; Gyllir freshness expires it.
-			continue
+		if d.Kind == "public_lobby" {
+			if want == nil {
+				// The public lobby keeps its stable destination identity while
+				// evidence is temporarily unavailable; Gyllir freshness expires it.
+				continue
+			}
+			if d.State != "closed" && want.Generation != d.Generation {
+				// A stable lobby destination rebinds its generation in place
+				// through upsertOne; old selections are invalidated by Gyllir.
+				continue
+			}
 		}
 		if want == nil || d.State == "closed" || want.Generation != d.Generation {
 			delete(p.live, id)
@@ -400,6 +407,10 @@ func (p *gyllirPublisher) collectClosing(desired map[string]*gyllirDestination) 
 	for id, d := range p.tombstones {
 		want := desired[id]
 		if want != nil && want.Generation == d.Generation {
+			delete(p.tombstones, id)
+			continue
+		}
+		if d.Kind == "public_lobby" && want != nil && want.Generation != d.Generation {
 			delete(p.tombstones, id)
 			continue
 		}
@@ -420,17 +431,20 @@ func (p *gyllirPublisher) upsertOne(ctx context.Context, epoch int64, next *gyll
 	}
 	p.mu.Lock()
 	pending := p.pendingUpserts[next.ID]
-	if pending != nil && time.Since(pending.Created) > 10*time.Second {
-		// The cached evidence has aged past a useful retry window. Rebuild the
-		// upsert with fresh evidence instead of resending a stale deadline.
+	if pending != nil && (time.Since(pending.Created) > 10*time.Second ||
+		pending.Input.Generation != next.Generation || pending.Input.Kind != next.Kind) {
+		// The cached evidence has aged past a useful retry window or the
+		// destination generation changed. Rebuild the upsert with fresh evidence.
 		delete(p.pendingUpserts, next.ID)
 		pending = nil
 	}
 	if pending == nil {
 		revision := int64(1)
-		if previous := p.live[next.ID]; previous != nil && previous.Generation == next.Generation {
+		if previous := p.live[next.ID]; previous != nil &&
+			(previous.Generation == next.Generation || next.Kind == "public_lobby") {
 			revision = previous.Revision + 1
-		} else if tombstone := p.tombstones[next.ID]; tombstone != nil && tombstone.Generation == next.Generation {
+		} else if tombstone := p.tombstones[next.ID]; tombstone != nil &&
+			(tombstone.Generation == next.Generation || next.Kind == "public_lobby") {
 			revision = tombstone.Revision + 1
 		}
 		input := auth.GyllirPublisherUpsertInput{
@@ -591,10 +605,19 @@ func (p *gyllirPublisher) desiredDestinations(ctx context.Context) map[string]*g
 		}
 		if age <= gyllirFreshnessMillis {
 			createdAt, hasCreatedAt := p.directory.RoomCreatedAt(p.cfg.RWArena.Room)
-			// The public lobby keeps one destination identity and generation
-			// across restarts and downstream lobby replacement. A replaced
-			// instance advances route_revision so earlier selections fail.
+			// The public lobby keeps one destination identity and its durable
+			// lobby code reservation. A replacement downstream lobby changes
+			// the instance creation time, so Gyllir rebinds the generation in
+			// place and invalidates selections from the previous route.
 			generation := "lobby-" + p.deriveID("lobby-generation", p.cfg.RWArena.Deployment, p.lobby)[:16]
+			routeRevision := int64(1)
+			if hasCreatedAt && !createdAt.IsZero() {
+				generation = "lobby-" + createdAt.UTC().Format(time.RFC3339Nano)
+				routeRevision = createdAt.UTC().UnixNano()
+				if routeRevision < 1 {
+					routeRevision = 1
+				}
+			}
 			state := observation.State
 			switch state {
 			case "open", "full", "in_game":
@@ -602,13 +625,6 @@ func (p *gyllirPublisher) desiredDestinations(ctx context.Context) map[string]*g
 				state = "disabled"
 			default:
 				state = "disabled"
-			}
-			routeRevision := int64(1)
-			if hasCreatedAt && !createdAt.IsZero() {
-				routeRevision = createdAt.UTC().UnixNano()
-				if routeRevision < 1 {
-					routeRevision = 1
-				}
 			}
 			label := sanitizeGyllirLabel(p.lobby, "Cascade Lobby")
 			id := p.lobbyDestinationID()
