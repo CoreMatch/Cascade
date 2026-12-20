@@ -21,6 +21,28 @@ import (
 
 type arenaRouteTestStore struct{ database.Store }
 
+func TestV3TransferRoutesThroughTicketNotPreviousDestination(t *testing.T) {
+	destination := &gyllirDestination{ID: "lobby-destination"}
+	for _, tc := range []struct {
+		name  string
+		arena *arenaAdmission
+		query string
+		want  bool
+	}{
+		{name: "plain", arena: nil, want: false},
+		{name: "initial v3 selection", arena: &arenaAdmission{v3: true, destination: destination}, want: true},
+		{name: "v3 transfer ticket", arena: &arenaAdmission{v3: true, transfer: true, destination: destination}, query: transferPrefix + "ticket", want: false},
+		{name: "v3 reconnect without ticket", arena: &arenaAdmission{v3: true, transfer: true, destination: destination}, want: true},
+		{name: "v2 transfer", arena: &arenaAdmission{transfer: true, destination: destination}, query: transferPrefix + "ticket", want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := usesGyllirAdmissionDestination(tc.arena, tc.query); got != tc.want {
+				t.Fatalf("usesGyllirAdmissionDestination() = %t, want %t", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestArenaReturnPinsCurrentLobbyAfterWithdrawal(t *testing.T) {
 	created := time.Now().UTC().Truncate(time.Second)
 	rooms := `[{"code":"LOBBY","players":1,"maxPlayers":8,"chatDiscoverable":true,"createdAt":"` + created.Format(time.RFC3339Nano) + `"}]`

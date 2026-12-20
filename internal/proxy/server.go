@@ -537,7 +537,8 @@ func (s *Server) handleRoutedConnectionWithArena(ctx context.Context, clientConn
 			info.Query = ""
 		}
 	}
-	if d := gyllirAdmissionDestination(arena); d != nil {
+	if usesGyllirAdmissionDestination(arena, info.Query) {
+		d := arena.destination
 		client, code, createdAt, hosted, routeErr := s.routeGyllirDestination(ctx, d)
 		if routeErr != nil {
 			s.sendKick(clientConn, "This room entry is unavailable")
@@ -782,10 +783,21 @@ func (s *Server) handleRoutedConnectionWithArena(ctx context.Context, clientConn
 }
 
 func gyllirAdmissionDestination(arena *arenaAdmission) *gyllirDestination {
-	if arena == nil || !arena.v3 {
+	if arena == nil || !arena.v3 || arena.transfer {
 		return nil
 	}
 	return arena.destination
+}
+
+func usesGyllirAdmissionDestination(arena *arenaAdmission, query string) bool {
+	if arena == nil || !arena.v3 || arena.destination == nil {
+		return false
+	}
+	// A v3 transfer carries a one-time server-side transfer selector and must
+	// route through that ticket instead of the Gyllir lobby destination it came
+	// from. A v3 reconnect has no selector and still follows the registered
+	// Gyllir destination.
+	return !arena.transfer || !strings.HasPrefix(query, transferPrefix)
 }
 
 func (s *Server) bindNormalSelection(ctx context.Context, conn net.Conn, selection string) (*gyllirDestination, error) {
