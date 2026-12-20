@@ -194,12 +194,24 @@ func (s *Server) selectHostedManager(ctx context.Context, enhanced bool) (*backe
 	return nil, supported
 }
 
+func (s *session) hostedLog(format string, args ...any) {
+	if s.server != nil && s.server.logger != nil {
+		s.server.logger.Printf("[hosted] session %s "+format, append([]any{s.sessionID}, args...)...)
+	}
+}
+
 func (s *session) createHostedRoom(ctx context.Context, announce bool) bool {
 	if !s.hostedAvailable() {
+		s.hostedLog("create refused: enhanced hosted entry unavailable")
 		return false
 	}
-	manager, _ := s.server.selectHostedManager(ctx, s.arenaAdmission != nil)
-	if manager == nil || !s.claimEntry() {
+	manager, supported := s.server.selectHostedManager(ctx, s.arenaAdmission != nil)
+	if manager == nil {
+		s.hostedLog("create refused: no hosted manager with capacity (supported=%t)", supported)
+		return false
+	}
+	if !s.claimEntry() {
+		s.hostedLog("create refused: session already committed to entry")
 		return false
 	}
 	if announce {
@@ -208,12 +220,16 @@ func (s *session) createHostedRoom(ctx context.Context, announce bool) bool {
 	startupCtx, cancel := context.WithTimeout(ctx, 50*time.Second)
 	defer cancel()
 	room, err := s.reserveHostedRoom(startupCtx, manager)
-	if err == nil {
-		if s.authCacheCurrent() {
-			if s.dispatchHostedEntry(startupCtx, room, true) {
-				return true
-			}
-		}
+	if err != nil {
+		s.hostedLog("reservation failed: manager=%s error=%v", manager.ID, err)
+	} else if !s.authCacheCurrent() {
+		s.hostedLog("entry refused: authentication changed during startup room=%s", room.id)
+	} else if !s.dispatchHostedEntry(startupCtx, room, true) {
+		s.hostedLog("entry dispatch failed: room=%s", room.id)
+	} else {
+		return true
+	}
+	if room != nil {
 		go s.server.hosted.closeRoom(room)
 	}
 	s.entryCommitted.Store(false)
@@ -234,7 +250,7 @@ func (s *session) reserveHostedRoom(ctx context.Context, manager *backend.Client
 	}
 	reservation, err := manager.ReserveHostedRoom(ctx, s.playerID, rand.Text(), nativeServerUUID)
 	if err != nil || reservation.ID == "" {
-		return nil, errors.New("hosted room reservation failed")
+		return nil, fmt.Errorf("reserve hosted room: %w", err)
 	}
 	id := reservation.ID
 	retained := false
@@ -257,7 +273,7 @@ func (s *session) reserveHostedRoom(ctx context.Context, manager *backend.Client
 		}
 	}
 	if reservation.NativeServerUUID != nativeServerUUID || reservation.State != "ready" || reservation.Room == nil || reservation.Room.BackendID != id || reservation.Room.CreatedAt.IsZero() {
-		return nil, errors.New("hosted room did not become ready")
+		return nil, fmt.Errorf("hosted reservation not ready: state=%s native_uuid_match=%t room_present=%t", reservation.State, reservation.NativeServerUUID == nativeServerUUID, reservation.Room != nil)
 	}
 	route := *reservation.Room
 	client, err := s.server.hostedClient(manager, route)
@@ -408,7 +424,15 @@ func (s *session) dispatchHostedEntry(ctx context.Context, room *hostedRoom, cre
 	req := transfer.Request{RequestID: rand.Text(), SourceSessionID: s.sessionID, TargetBackendID: room.client.ID,
 		Room: &transfer.Room{Code: destination.Code, CreatedAt: destination.CreatedAt}}
 	receipt, err := s.server.dispatchTransfer(ctx, s, transferKey{"", req.RequestID}, req, destination)
-	return err == nil && receipt.State != "failed" && receipt.State != "expired"
+	if err != nil {
+		s.hostedLog("transfer dispatch rejected: room=%s error=%v", room.id, err)
+		return false
+	}
+	if receipt.State == "failed" || receipt.State == "expired" {
+		s.hostedLog("transfer dispatch ended: room=%s state=%s reason=%s", room.id, receipt.State, receipt.Reason)
+		return false
+	}
+	return true
 }
 
 func (s *Server) hostedDestination(ticket *hostedTicket) transferDestination {
