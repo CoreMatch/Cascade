@@ -1,0 +1,41 @@
+{
+  "id": "cascade",
+  "name": "Cascade",
+  "version": "2.0.0",
+  "updated": "2026-12-20",
+  "canonicalPath": "rw/Cascade/brand/",
+  "canvas": 1000,
+  "grid": 10,
+  "colors": {
+    "primary": "#1B6FA8",
+    "ink": "#111827",
+    "paper": "#FFFFFF",
+    "accent": null
+  },
+  "variants": [
+    "primary-color",
+    "mono-black",
+    "reverse-white"
+  ],
+  "symbol": {
+    "source": "source/symbol.svg"
+  },
+  "wordmark": {
+    "source": "source/wordmark.svg",
+    "outlined": true,
+    "height": 400
+  },
+  "minSize": {
+    "symbol": 16,
+    "horizontal": 96,
+    "stacked": 64,
+    "favicon": 16
+  },
+  "owners": {
+    "product": "unassigned",
+    "design": "unassigned",
+    "brand": "unassigned",
+    "legal": "unassigned"
+  },
+  "deprecated": false
+}
